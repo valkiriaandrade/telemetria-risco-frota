@@ -39,6 +39,28 @@ def test_frenagem_brusca_detectada(fabrica_pontos):
     assert freadas["acel_ms2"].iloc[0] < -3.5
 
 
+def _eventos_de(fabrica_pontos, vel):
+    vel = np.asarray(vel, dtype=float)
+    lat = -23.6 + np.cumsum(vel / 3.6 * 2) / 111_000
+    df = fabrica_pontos(lat, np.full(len(lat), -46.6), vel=vel).assign(viagem_id="V1-V0001",
+                                                                        dist_m=0.0)
+    _, ev = detectar_eventos(df)
+    return ev[ev["tipo"] == "freada_brusca"]
+
+
+def test_frenagem_dividida_entre_duas_amostras(fabrica_pontos):
+    # 70 -> 52 -> 34 km/h: -2,5 m/s² em cada intervalo de 2 s; nenhum passa de -3,5 sozinho
+    freadas = _eventos_de(fabrica_pontos, np.concatenate([np.full(20, 70.0), [52, 34], np.full(20, 34.0)]))
+    assert len(freadas) == 1
+
+
+def test_frenagem_normal_prolongada_nao_e_brusca(fabrica_pontos):
+    # -2,0 m/s² por 6 s (parada normal no semáforo)
+    freadas = _eventos_de(fabrica_pontos, np.concatenate([np.full(20, 70.0), [55.6, 41.2, 26.8],
+                                                          np.full(20, 26.8)]))
+    assert freadas.empty
+
+
 def test_velocidade_constante_nao_gera_evento(fabrica_pontos):
     vel = np.full(60, 38.0)
     lat = -23.6 + np.cumsum(vel / 3.6 * 2) / 111_000

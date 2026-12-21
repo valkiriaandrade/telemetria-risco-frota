@@ -23,11 +23,11 @@ Como a simulação tem gabarito, cada etapa foi medida:
 | Filtro de saltos de GPS (multipercurso) | precisão 99,9%, recall 97,8% |
 | Suavização do GPS (erro em relação à posição real) | bruto 5,2 m → mediana móvel 3,9 m → **Kalman + RTS 2,7 m** (p95: 9,3 → 4,0 m) |
 | Viagens reconstruídas (stay points) | 784 de 788, precisão 99%, recall 98,7% |
-| Frenagens bruscas (só GPS, 2 s) | precisão 100%, recall 64% (limite físico da amostragem, ver abaixo) |
+| Frenagens bruscas (só GPS, 2 s) | precisão 100%, recall 77% (era 64%: frenagem dividida entre duas amostras, ver etapa 6) |
 | Arrancadas bruscas | precisão 99%, recall 83% |
 | Map matching nas **ruas reais do Ipiranga (OSM)** | limite de velocidade certo: 93% → **98%** (GPS bom) e 80% → **88%** (GPS ruim, 15 m), via mais próxima → HMM |
-| Cruzamentos perigosos (4 no gabarito) | os 4 nas 4 primeiras posições do ranking H3 (entre 381 hexágonos); os 4 também achados pelo DBSCAN |
-| Score de risco x agressividade real | correlação de Spearman 0,91 |
+| Cruzamentos perigosos (4 no gabarito) | os 4 entre as 5 primeiras posições do ranking H3 (entre 381 hexágonos); os 4 também achados pelo DBSCAN |
+| Score de risco x agressividade real | correlação de Spearman 0,92 |
 | Roubos simulados (3 por guincho, 3 com bloqueador) | 6 de 6 detectados pelas regras de sinal; guincho em ~10 s; bloqueador em 4 min |
 | Cerca eletrônica da base (saída entre 0h e 5h) | 6 de 6 roubos e 4 de 4 usos indevidos, **nenhum alarme falso** |
 | Uso indevido de madrugada (8 viagens) | 4 marcadas pelo Isolation Forest; as 8 entre as 38 mais suspeitas de 784 |
@@ -74,6 +74,14 @@ uvicorn telemetria.api:app         # API em http://127.0.0.1:8000/docs
 Com Docker: `docker compose up --build` sobe a API, a API do fornecedor e o ClickHouse
 (`python -m telemetria.clickhouse_carga --host localhost` carrega o banco). O OSRM precisa preparar o
 grafo do Sudeste uma vez: `docker compose --profile preparo run --rm osrm-preparo` (baixa ~1 GB do Geofabrik).
+
+No Windows (o `chdb` não tem wheel para Windows), o serviço `dev` é um ambiente Linux com tudo instalado
+e o projeto montado em `/app`:
+
+```bash
+docker compose --profile dev run --rm dev python -m telemetria.pipeline   # gera relatorio/ e o mapa HTML
+docker compose --profile dev run --rm dev python -m pytest -q
+```
 
 Saídas: `relatorio/mapa_zonas_risco.html` (mapa interativo com camadas, ~3 MB, gerado ao rodar o pipeline e por isso fora do Git), `relatorio/figuras/`,
 `relatorio/resultado.json` (todas as métricas), `data/gold/` (tabelas) e `data/gold/geo/telemetria.gpkg`
@@ -124,6 +132,13 @@ mais provável da viagem inteira, em vez de decidir ponto a ponto.
 **6. Eventos (`eventos.py`).** Aceleração derivada da velocidade do GPS. Frenagem brusca abaixo de
 −3,5 m/s², arrancada acima de +3,2 m/s², ambas acima de 20 km/h. Excesso de velocidade: mais de 10%
 acima do limite da via (vindo do map matching) por pelo menos 6 s.
+
+Frenagem dividida entre duas amostras: das frenagens perdidas pela regra de −3,5 m/s², 89 de 93
+começavam exatamente no instante de uma amostra. Uma freada de ~2 s cai então metade em cada intervalo
+de 2 s, e nenhum dos dois passa do limiar (cada um fica entre −2 e −3,5 m/s²). Regra extra: também é
+freada quando a média de dois intervalos seguidos é ≤ −2,4 m/s² e cada um é ≤ −1,8 m/s². No gabarito,
+o recall sobe de 64% para 77% sem nenhum falso positivo. Baixar só o limiar não funciona: com −2,6 m/s²
+o recall vai a 82%, mas surgem 50 falsos positivos (frenagens normais em semáforo).
 
 **7. Zonas de risco H3 (`zonas.py`) e a comparação com S2 e Geohash (`grades.py`).** Hexágonos de
 resolução 9 (~0,1 km²). Taxa = eventos por 100 km rodados dentro do hexágono, ajustada por **bayesiano
@@ -188,8 +203,10 @@ seguro porque cada etapa é idempotente. O GitHub Actions roda os testes e o pip
 - **Dados simulados.** A frota roda numa grade com vias de 40, 60 e 90 km/h, porque é ela que dá o
   gabarito para medir cada etapa. As ruas reais do OSM entram no map matching (etapa 5), com viagens
   simuladas sobre elas. O grafo do OSM aqui é não direcionado (sem mão de direção).
-- **Frenagem só por GPS a cada 2 s perde ~1/3 dos eventos curtos.** Rastreadores com acelerômetro
-  (10–100 Hz) resolvem; o pipeline aceita o evento vindo do dispositivo.
+- **Frenagem só por GPS a cada 2 s ainda perde ~1/4 dos eventos curtos.** Rastreadores com
+  acelerômetro (10–100 Hz) resolvem; o pipeline aceita o evento vindo do dispositivo. Os limiares da
+  regra de frenagem dividida foram calibrados no simulador e precisam ser validados com eventos
+  confirmados por acelerômetro.
 - **O score precisa ser validado contra sinistros reais** (frequência e severidade). Próximo passo:
   GLM Poisson/Tweedie de frequência de sinistro com os indicadores como variáveis.
 - **Alertas de roubo** em dados reais terão mais falso positivo (garagem subterrânea, área de sombra);
