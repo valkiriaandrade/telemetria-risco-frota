@@ -75,7 +75,7 @@ Com Docker: `docker compose up --build` sobe a API, a API do fornecedor e o Clic
 (`python -m telemetria.clickhouse_carga --host localhost` carrega o banco). O OSRM precisa preparar o
 grafo do Sudeste uma vez: `docker compose --profile preparo run --rm osrm-preparo` (baixa ~1 GB do Geofabrik).
 
-Saídas: `relatorio/mapa_zonas_risco.html` (mapa interativo com camadas), `relatorio/figuras/`,
+Saídas: `relatorio/mapa_zonas_risco.html` (mapa interativo com camadas, ~3 MB, gerado ao rodar o pipeline e por isso fora do Git), `relatorio/figuras/`,
 `relatorio/resultado.json` (todas as métricas), `data/gold/` (tabelas) e `data/gold/geo/telemetria.gpkg`
 (abre no QGIS).
 
