@@ -332,11 +332,6 @@ def avaliar(n_viagens=40, sigmas=(5.0, 15.0), seed=7, salvar: Path | None = None
     return res
 
 
-if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO)
-    print(json.dumps(avaliar(), indent=2, ensure_ascii=False))
-
-
 def figura_map_matching(vias, pts, destino: Path, viagem=None):
     """Mapa de uma viagem no Ipiranga: ruas do OSM, GPS com ruído e o que cada método escolheu."""
     import matplotlib
@@ -372,3 +367,8 @@ def figura_map_matching(vias, pts, destino: Path, viagem=None):
     fig.tight_layout(rect=(0, 0.03, 1, 0.95))
     fig.savefig(destino, dpi=150)
     plt.close(fig)
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
+    print(json.dumps(avaliar(), indent=2, ensure_ascii=False))

@@ -11,7 +11,7 @@ shapely>=2.0
 pyogrio>=0.7
 networkx>=3.2
 duckdb>=1.0
-chdb>=2.0
+chdb>=2.0; sys_platform != "win32"   # sem wheel para Windows: a etapa ClickHouse é pulada
 clickhouse-connect>=0.7
 s3fs>=2024.2
 folium>=0.16

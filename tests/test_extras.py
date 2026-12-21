@@ -1,4 +1,5 @@
 """Kalman, map matching HMM, H3 x S2 x Geohash, cercas, extração com retry, ingestão incremental, OSRM."""
+import importlib.util
 import json
 
 import httpx
@@ -138,7 +139,7 @@ def test_cliente_osrm_com_resposta_gravada():
     assert out["casado"].tolist() == [True, False, True] and out.loc[0, "via"] == "Avenida Nazaré"
 
 
-@pytest.mark.skipif(pytest.importorskip("chdb", reason="chdb não instalado") is None, reason="sem chdb")
+@pytest.mark.skipif(importlib.util.find_spec("chdb") is None, reason="chdb não instalado")
 def test_schema_clickhouse_valido():
     """O DDL roda no ClickHouse embarcado e a materialized view agrega ao inserir."""
     from chdb import session as chs

@@ -13,6 +13,15 @@ services:
       TELEMETRIA_CHAVE_HMAC: ${TELEMETRIA_CHAVE_HMAC:-troque-esta-chave}
     depends_on: [clickhouse]
 
+  # Ambiente Linux para rodar o pipeline, os testes e gerar o mapa HTML a partir do Windows:
+  #   docker compose run --rm dev python -m telemetria.pipeline
+  dev:
+    build: {context: ., dockerfile: Dockerfile.dev}
+    profiles: ["dev"]
+    volumes: [".:/app"]
+    environment:
+      TELEMETRIA_CHAVE_HMAC: ${TELEMETRIA_CHAVE_HMAC:-chave-de-desenvolvimento-troque-em-producao}
+
   fornecedor:
     build: .
     command: ["uvicorn", "telemetria.fonte_api:app", "--host", "0.0.0.0", "--port", "9000"]

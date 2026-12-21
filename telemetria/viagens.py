@@ -33,9 +33,9 @@ def stay_points(lat, lon, t, raio_m=L.parada_raio_m, min_s=L.parada_min_s):
     return paradas
 
 
-def segmentar(silver: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+def segmentar(silver: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     """
-    Retorna (pontos com viagem_id/parada_id, tabela de paradas, tabela de viagens brutas).
+    Retorna (pontos com viagem_id/parada_id, tabela de paradas).
     """
     saida, paradas_rows = [], []
     for veic, sub in silver.groupby("veiculo_id", sort=False):

@@ -1,0 +1,11 @@
+# Ambiente Linux de desenvolvimento: só as dependências. O código entra por volume
+# (docker-compose, serviço "dev"), então o que o pipeline gera cai direto na pasta do projeto.
+#   docker compose build dev
+#   docker compose run --rm dev python -m telemetria.pipeline
+#   docker compose run --rm dev python -m pytest -q
+FROM python:3.12-slim
+WORKDIR /app
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 MPLBACKEND=Agg
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+CMD ["bash"]
