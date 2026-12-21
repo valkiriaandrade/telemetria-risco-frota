@@ -208,11 +208,11 @@ def simular(n_veiculos=15, n_dias=10, inicio="2026-11-03", seed=42, intervalo_s=
         pref = rng.choice(len(clientes), 12, replace=False)   # carteira de clientes do veículo
         for d in range(n_dias):
             dia = dia0 + pd.Timedelta(days=d)
-            if dia.dayofweek == 6:
+            if dia.day_of_week == 6:
                 continue
             hora_ini = (19.0 if m.turno_noite else 7.0) + rng.uniform(0, 1.5)
             t = int((dia + pd.Timedelta(hours=hora_ini + FUSO_OFFSET_H)).timestamp())
-            n_visitas = int(rng.integers(3, 5) if dia.dayofweek == 5 else rng.integers(4, 8))
+            n_visitas = int(rng.integers(3, 5) if dia.day_of_week == 5 else rng.integers(4, 8))
             paradas = [depositos[m.deposito]] + [clientes[c] for c in rng.choice(pref, n_visitas)] \
                 + [depositos[m.deposito]]
             for a, b in zip(paradas[:-1], paradas[1:]):

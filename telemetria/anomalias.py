@@ -24,7 +24,9 @@ ATRIBUTOS = ["km", "duracao_min", "vel_media_kmh", "vel_max_kmh", "pct_tempo_exc
 
 
 def _desvio_circular(h, ref):
-    d = np.abs(h - ref) % 24
+    h = np.asarray(h, dtype=float)                  # numpy puro: evita tipos Arrow do pandas 3.x
+    ref = np.asarray(ref, dtype=float)
+    d = np.mod(np.abs(h - ref), 24)
     return np.minimum(d, 24 - d)
 
 
