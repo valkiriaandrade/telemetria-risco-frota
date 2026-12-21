@@ -1,0 +1,396 @@
+"""Mapa interativo (folium) e figuras estáticas (matplotlib) para o relatório."""
+from __future__ import annotations
+
+import folium
+import h3
+import matplotlib
+import numpy as np
+import pandas as pd
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+
+from .config import RELATORIO  # noqa: E402
+from .lgpd import pseudonimizar  # noqa: E402
+
+CORES = {"alto": "#c0392b", "medio": "#e67e22", "baixo": "#f4d03f"}
+FIG = RELATORIO / "figuras"
+
+
+def mapa_zonas(p, ev, zonas, anom, descartados, gab=None, destino=None, alertas=None, ev_db=None,
+               pontos=None):
+    destino = destino or RELATORIO / "mapa_zonas_risco.html"
+    centro = [p["lat_suave"].mean(), p["lon_suave"].mean()]
+    m = folium.Map(location=centro, zoom_start=13, tiles="cartodbpositron")
+
+    camada = folium.FeatureGroup(name="Zonas de risco (H3 res. 9)")
+    for _, z in zonas[zonas["nivel"].isin(["alto", "medio", "baixo"])].iterrows():
+        borda = [list(c) for c in h3.cell_to_boundary(z["h3"])]
+        folium.Polygon(
+            borda, color=None, fill=True, fill_color=CORES[z["nivel"]],
+            fill_opacity=0.65 if z["nivel"] != "baixo" else 0.15,
+            tooltip=(f"<b>Risco {z['nivel']}</b><br>{z['eventos']:.0f} eventos em {z['km']:.0f} km"
+                     f"<br>taxa ajustada: {z['taxa_eb_100km']:.1f} / 100 km"
+                     f"<br>risco relativo: {z['risco_relativo']:.1f}x a média"
+                     f"<br>{z['veiculos']} veículos"),
+        ).add_to(camada)
+    camada.add_to(m)
+
+    fr = folium.FeatureGroup(name="Frenagens bruscas", show=False)
+    for _, e in ev[ev["tipo"] == "freada_brusca"].iterrows():
+        folium.CircleMarker([e["lat"], e["lon"]], radius=3, color="#8e44ad", fill=True,
+                            tooltip=f"{e['acel_ms2']:.1f} m/s² a {e['velocidade_kmh']:.0f} km/h").add_to(fr)
+    fr.add_to(m)
+
+    if ev_db is not None:
+        paleta = ["#1f77b4", "#2ca02c", "#9467bd", "#8c564b", "#e377c2", "#17becf", "#bcbd22", "#d62728"]
+        db = folium.FeatureGroup(name="Pontos críticos (DBSCAN)", show=False)
+        for _, e in ev_db[ev_db["cluster"] >= 0].iterrows():
+            folium.CircleMarker([e["lat"], e["lon"]], radius=4, color=paleta[int(e["cluster"]) % 8],
+                                fill=True, fill_opacity=0.8,
+                                tooltip=f"cluster {int(e['cluster'])} · {e['tipo']}").add_to(db)
+        db.add_to(m)
+
+    sj = folium.FeatureGroup(name="Pontos descartados (saltos de GPS)", show=False)
+    for _, d in descartados[descartados["motivo_descarte"].isin(["salto", "hdop_alto"])].head(400).iterrows():
+        folium.CircleMarker([d["lat"], d["lon"]], radius=2, color="#7f8c8d",
+                            tooltip=f"{d['motivo_descarte']} (HDOP {d['hdop']})").add_to(sj)
+    sj.add_to(m)
+
+    an = folium.FeatureGroup(name="Viagens anômalas", show=False)
+    pts = p[p["viagem_id"].isin(anom.loc[anom["anomala"], "viagem_id"])]
+    for vid, g in pts.groupby("viagem_id"):
+        info = anom.loc[anom["viagem_id"] == vid].iloc[0]
+        folium.PolyLine(g[["lat_suave", "lon_suave"]].to_numpy(), color="#2c3e50", weight=3,
+                        tooltip=f"{vid}<br>início {info['inicio']:%d/%m %H:%M} UTC"
+                                f"<br>motivo principal: {info['principal_motivo']}").add_to(an)
+    an.add_to(m)
+
+    import branca.colormap as cm
+    vel = velocidade_por_hex(p)
+    escala = cm.LinearColormap(["#ffffb2", "#fd8d3c", "#bd0026"], vmin=0, vmax=max(vel["pct_excesso"].quantile(0.95), 1),
+                               caption="% dos registros acima do limite")
+    vc = folium.FeatureGroup(name="Velocidade por via (% acima do limite)", show=False)
+    for _, r in vel.iterrows():
+        folium.Polygon([list(c) for c in h3.cell_to_boundary(r["h3"])], color=None, fill=True,
+                       fill_color=escala(min(r["pct_excesso"], escala.vmax)), fill_opacity=0.75,
+                       tooltip=(f"velocidade média {r['vel_media']:.0f} km/h · limite {r['limite']:.0f}"
+                                f"<br>{r['pct_excesso']:.0f}% acima do limite · {r['veiculos']} veículos")).add_to(vc)
+    vc.add_to(m)
+    escala.add_to(m)
+
+    if alertas is not None and len(alertas) and pontos is not None:
+        tr = folium.FeatureGroup(name="Trajetórias dos alertas de roubo", show=True)
+        for oc, grupo in alertas.groupby("ocorrencia_id"):
+            a = grupo.iloc[0]
+            g = pontos[(pontos["veiculo_id"] == a["veiculo_id"]) &
+                       pontos["ts"].between(grupo["ts_inicio"].min() - pd.Timedelta(minutes=5),
+                                            grupo["ts_alerta"].max() + pd.Timedelta(minutes=30))].sort_values("ts")
+            if len(g) > 1:
+                folium.PolyLine(g[["lat_suave", "lon_suave"]].to_numpy(), color="#c0392b", weight=3,
+                                tooltip=f"{oc} · {', '.join(sorted(set(grupo['tipo'])))}").add_to(tr)
+        tr.add_to(m)
+
+    if alertas is not None and len(alertas):
+        sg = folium.FeatureGroup(name="Alertas de segurança (roubo/furto)")
+        for _, a in alertas.drop_duplicates("ocorrencia_id").iterrows():
+            folium.Marker([a["lat"], a["lon"]], icon=folium.Icon(color="red" if a["prioridade"] == "alta" else "orange",
+                                                                 icon="exclamation-sign"),
+                          tooltip=f"{a['ocorrencia_id']} · {a['tipo']}<br>{a['ts_inicio']:%d/%m %H:%M} UTC").add_to(sg)
+        for _, a in alertas.iterrows():
+            folium.PolyLine([[a["lat"], a["lon"]], [a["lat_ultimo"], a["lon_ultimo"]]], color="#c0392b",
+                            weight=2, dash_array="6", tooltip=f"{a['tipo']}: {a['deslocamento_m']:.0f} m").add_to(sg)
+        sg.add_to(m)
+
+    if gab is not None:
+        gb = folium.FeatureGroup(name="Gabarito: cruzamentos perigosos simulados", show=False)
+        for _, h in gab["hotspots"].iterrows():
+            folium.Circle([h["lat"], h["lon"]], radius=250, color="#000", weight=2, fill=False).add_to(gb)
+        gb.add_to(m)
+    folium.LayerControl(collapsed=False).add_to(m)
+    m.save(destino)
+    return destino
+
+
+def fig_limpeza(silver_pts, descartados, destino):
+    """Antes x depois num trecho em movimento que teve um salto."""
+    saltos = descartados[descartados["motivo_descarte"] == "salto"]
+    alvo, janela = None, None
+    for _, sj in saltos.iterrows():
+        w = silver_pts[(silver_pts["veiculo_id"] == sj["veiculo_id"]) &
+                       silver_pts["ts"].between(sj["ts"] - pd.Timedelta(seconds=40),
+                                                sj["ts"] + pd.Timedelta(seconds=40))]
+        if len(w) > 20 and w["velocidade_kmh"].min() > 25:
+            alvo, janela = sj, w
+            break
+    if alvo is None:
+        return
+    from .geo import latlon_para_metros
+    lat0, lon0 = janela["lat"].iloc[0], janela["lon"].iloc[0]
+    x, y = latlon_para_metros(janela["lat"], janela["lon"], lat0, lon0)
+    xs, ys = latlon_para_metros(janela["lat_suave"], janela["lon_suave"], lat0, lon0)
+    xa, ya = latlon_para_metros(alvo["lat"], alvo["lon"], lat0, lon0)
+    fig, ax = plt.subplots(1, 2, figsize=(11, 4.8))
+    ax[0].plot(x, y, ".-", color="#7f8c8d", lw=0.8, ms=4, label="pontos válidos")
+    ax[0].plot(xa, ya, "x", color="#c0392b", ms=12, mew=3,
+               label=f"salto descartado ({haversine_txt(xa, ya, x, y)})")
+    ax[0].set_title("Bruto: um ponto 'teletransportado'")
+    ax[0].legend(loc="best", fontsize=8)
+    ax[1].plot(x, y, "o", color="#bdc3c7", ms=4, label="válido (bruto)")
+    ax[1].plot(xs, ys, "-", color="#2471a3", lw=2, label="suavizado (mediana)")
+    ax[1].set_aspect("equal", adjustable="datalim")
+    ax[1].set_title("Depois: trajeto limpo (zoom, em metros)")
+    ax[1].legend(loc="best", fontsize=8)
+    for a in ax:
+        a.set_xlabel("leste (m)"); a.set_ylabel("norte (m)")
+        a.spines[["top", "right"]].set_visible(False)
+    fig.tight_layout(); fig.savefig(destino, dpi=150); plt.close(fig)
+
+
+def haversine_txt(xa, ya, x, y):
+    d = float(np.min(np.hypot(np.asarray(x) - xa, np.asarray(y) - ya)))
+    return f"{d / 1000:.1f} km fora do trajeto"
+
+
+def fig_freada(p, ev, destino):
+    f = ev[ev["tipo"] == "freada_brusca"]
+    if f.empty:
+        return
+    e = f.iloc[len(f) // 2]
+    g = p[p["viagem_id"] == e["viagem_id"]].sort_values("ts")
+    g = g[g["ts"].between(e["ts"] - pd.Timedelta(seconds=60), e["ts"] + pd.Timedelta(seconds=40))]
+    seg = (g["ts"] - e["ts"]).dt.total_seconds()
+    fig, ax = plt.subplots(2, 1, figsize=(9, 5), sharex=True)
+    ax[0].plot(seg, g["velocidade_kmh"], color="#2471a3", lw=2, label="velocidade")
+    ax[0].plot(seg, g["limite_kmh"], color="#7f8c8d", ls="--", lw=1.2, label="limite da via")
+    ax[0].set_ylabel("km/h"); ax[0].legend(fontsize=8, loc="lower left")
+    ax[1].plot(seg, g["acel_ms2"], color="#555", lw=1.5)
+    ax[1].axhline(-3.5, color="#c0392b", ls=":", lw=1.2)
+    ax[1].text(seg.min(), -3.3, "limiar −3,5 m/s²", color="#c0392b", fontsize=8)
+    ax[1].axvline(0, color="#c0392b", lw=0.8)
+    ax[1].set_ylabel("m/s²"); ax[1].set_xlabel("segundos em relação ao evento")
+    for a in ax:
+        a.spines[["top", "right"]].set_visible(False)
+    ax[0].set_title("Frenagem brusca detectada: velocidade e aceleração derivadas do GPS")
+    fig.tight_layout(); fig.savefig(destino, dpi=150); plt.close(fig)
+
+
+def fig_score(score, gab, destino):
+    fig, ax = plt.subplots(1, 2, figsize=(12, 4.8), gridspec_kw={"width_ratios": [1.4, 1]})
+    s = score.sort_values("score_risco")
+    cores = s["faixa"].map({"baixo": "#27ae60", "moderado": "#e67e22", "alto": "#c0392b"}).astype(str)
+    ax[0].barh(range(len(s)), s["score_risco"], color=cores)
+    ax[0].set_yticks(range(len(s)), [m[:7] + "…" for m in s["motorista_id"]], fontsize=7)
+    for i, v in enumerate(s["score_risco"]):
+        ax[0].text(v + 1, i, f"{v:.0f}", va="center", fontsize=7)
+    ax[0].set_title("Score de risco por motorista (pseudonimizado)")
+    ax[0].set_xlim(0, 105)
+    if gab is not None:
+        gm = gab["motoristas"].assign(motorista_id=lambda d: d["motorista_id"].map(lambda x: pseudonimizar(x, "D")))
+        j = score.merge(gm[["motorista_id", "agressividade"]], on="motorista_id")
+        ax[1].scatter(j["agressividade"], j["sub_comportamento"] * 100, color="#2471a3")
+        rho = j[["agressividade", "sub_comportamento"]].corr(method="spearman").iloc[0, 1]
+        ax[1].set_xlabel("agressividade real (gabarito da simulação)")
+        ax[1].set_ylabel("subscore de comportamento")
+        ax[1].set_title(f"Validação: Spearman = {rho:.2f}")
+    for a in ax:
+        a.spines[["top", "right"]].set_visible(False)
+    fig.tight_layout(); fig.savefig(destino, dpi=150); plt.close(fig)
+
+
+def fig_zonas(zonas, destino):
+    z = zonas[zonas["publicavel"]].head(15).iloc[::-1]
+    fig, ax = plt.subplots(figsize=(8, 5))
+    ax.barh(range(len(z)), z["taxa_eb_100km"], color=z["nivel"].map(CORES))
+    ax.set_yticks(range(len(z)), z["h3"], fontsize=7)
+    ax.set_xlabel("eventos bruscos por 100 km (ajuste bayesiano)")
+    ax.set_title("Top 15 hexágonos H3 por taxa de eventos")
+    ax.spines[["top", "right"]].set_visible(False)
+    fig.tight_layout(); fig.savefig(destino, dpi=150); plt.close(fig)
+
+
+def fig_roubo(pontos, alertas, destino):
+    """Linha do tempo de um caso de reboque: velocidade x ignição."""
+    r = alertas[alertas["tipo"] == "movimento_sem_ignicao"]
+    if r.empty:
+        return
+    a = r.iloc[0]
+    g = pontos[(pontos["veiculo_id"] == a["veiculo_id"]) &
+               pontos["ts"].between(a["ts_inicio"] - pd.Timedelta(minutes=20),
+                                    a["ts_inicio"] + pd.Timedelta(minutes=25))].sort_values("ts")
+    hora = g["ts"].dt.tz_convert("America/Sao_Paulo")
+    fig, ax = plt.subplots(2, 1, figsize=(10, 4.6), sharex=True, gridspec_kw={"height_ratios": [3, 1]})
+    ax[0].plot(hora, g["velocidade_kmh"], color="#2471a3", lw=1.6)
+    ax[0].axvline(a["ts_alerta"].tz_convert("America/Sao_Paulo"), color="#c0392b", lw=1.5)
+    ax[0].text(a["ts_alerta"].tz_convert("America/Sao_Paulo"), g["velocidade_kmh"].max() * 0.85,
+               "  alerta em segundos", color="#c0392b", backgroundcolor="white")
+    ax[0].set_ylabel("km/h")
+    ax[0].set_title("Caso simulado de furto por guincho (madrugada): o veículo anda com a ignição desligada")
+    ax[1].step(hora, g["ignicao"], where="post", color="#27ae60", lw=1.8)
+    ax[1].set_yticks([0, 1], ["desligada", "ligada"]); ax[1].set_ylim(-0.2, 1.2)
+    ax[1].set_ylabel("ignição")
+    import matplotlib.dates as mdates
+    ax[1].xaxis.set_major_formatter(mdates.DateFormatter("%H:%M", tz=hora.dt.tz))
+    for x_ in ax:
+        x_.spines[["top", "right"]].set_visible(False)
+    fig.tight_layout(); fig.savefig(destino, dpi=150); plt.close(fig)
+
+
+def fig_dbscan(ev_db, ev_hdb, kdist, gab, destino):
+    """k-distância (escolha do eps) + clusters DBSCAN x HDBSCAN lado a lado."""
+    from .agrupamentos import EPS_M, MIN_AMOSTRAS
+    fig, ax = plt.subplots(1, 3, figsize=(15, 4.8), gridspec_kw={"width_ratios": [1, 1.2, 1.2]})
+    ax[0].plot(kdist, color="#2471a3")
+    ax[0].axhline(EPS_M, color="#c0392b", ls="--", lw=1)
+    ax[0].text(0, EPS_M * 1.08, f"eps = {EPS_M:.0f} m", color="#c0392b", fontsize=9)
+    ax[0].set_title(f"Gráfico de k-distância (k = {MIN_AMOSTRAS})")
+    ax[0].set_xlabel("eventos (ordenados)"); ax[0].set_ylabel("distância ao k-ésimo vizinho (m)")
+    ax[0].set_ylim(0, min(np.percentile(kdist, 99) * 1.2, 2000))
+    for a, e, titulo in [(ax[1], ev_db, "DBSCAN"), (ax[2], ev_hdb, "HDBSCAN")]:
+        ruido = e[e["cluster"] < 0]
+        a.scatter(ruido["lon"], ruido["lat"], s=4, color="#d5d8dc", label="ruído (evento isolado)")
+        cl = e[e["cluster"] >= 0]
+        a.scatter(cl["lon"], cl["lat"], s=10, c=cl["cluster"] % 10, cmap="tab10")
+        if gab is not None:
+            a.scatter(gab["hotspots"]["lon"], gab["hotspots"]["lat"], s=260, facecolors="none",
+                      edgecolors="black", lw=1.5, label="cruzamentos perigosos (gabarito)")
+        n = cl["cluster"].nunique()
+        a.set_title(f"{titulo}: {n} pontos críticos, {100 * len(cl) / max(len(e), 1):.0f}% dos eventos")
+        a.set_xticks([]); a.set_yticks([])
+        a.legend(fontsize=7, loc="upper center", bbox_to_anchor=(0.5, -0.02), ncol=2, frameon=False)
+    for a in ax:
+        a.spines[["top", "right"]].set_visible(False)
+    fig.tight_layout(); fig.savefig(destino, dpi=150); plt.close(fig)
+
+
+def fig_mapa_h3(p, zonas, alertas, gab, destino):
+    """Mapa estático das zonas H3 (para slides; o interativo fica no HTML)."""
+    from matplotlib.patches import Polygon as Poly
+    fig, ax = plt.subplots(figsize=(8, 7.2))
+    amostra = p.iloc[::6]
+    ax.scatter(amostra["lon_suave"], amostra["lat_suave"], s=0.3, color="#d5d8dc", zorder=1)
+    for _, z in zonas[zonas["nivel"].isin(["alto", "medio"])].iterrows():
+        borda = [(lon, lat) for lat, lon in h3.cell_to_boundary(z["h3"])]
+        ax.add_patch(Poly(borda, closed=True, facecolor=CORES[z["nivel"]],
+                          alpha=0.85 if z["nivel"] == "alto" else 0.55, edgecolor="none", zorder=2))
+    if gab is not None:
+        ax.scatter(gab["hotspots"]["lon"], gab["hotspots"]["lat"], s=500, facecolors="none",
+                   edgecolors="black", lw=1.5, zorder=3, label="cruzamentos perigosos (gabarito)")
+    if alertas is not None and len(alertas):
+        a = alertas.drop_duplicates("ocorrencia_id")
+        ax.scatter(a["lon"], a["lat"], marker="X", s=90, color="#1b2631", zorder=4,
+                   label="início de ocorrência de segurança")
+    from matplotlib.patches import Patch
+    h, l = ax.get_legend_handles_labels()
+    h += [Patch(color=CORES["alto"]), Patch(color=CORES["medio"], alpha=0.55)]
+    l += ["hexágono H3 de risco alto (top 5%)", "risco médio (top 5-20%)"]
+    ax.legend(h, l, loc="upper center", bbox_to_anchor=(0.5, -0.01), ncol=2, fontsize=8, frameon=False)
+    ax.set_aspect(1 / np.cos(np.radians(p["lat_suave"].mean())))
+    ax.set_xticks([]); ax.set_yticks([])
+    for sp in ax.spines.values():
+        sp.set_visible(False)
+    fig.tight_layout(); fig.savefig(destino, dpi=150); plt.close(fig)
+
+
+def velocidade_por_hex(p, res=10):
+    """Velocidade média em movimento e % de pontos acima do limite, por hexágono H3 res. 10 (~0,015 km²)."""
+    mov = p[p["velocidade_kmh"] > 5].copy()
+    mov["h3"] = [h3.latlng_to_cell(a, b, res) for a, b in zip(mov["lat_suave"], mov["lon_suave"])]
+    g = mov.groupby("h3").agg(vel_media=("velocidade_kmh", "mean"), limite=("limite_kmh", "median"),
+                              pct_excesso=("em_excesso", "mean"), pontos=("t", "size"),
+                              veiculos=("veiculo_id", "nunique"))
+    g = g[(g["pontos"] >= 20) & (g["veiculos"] >= 3)]
+    g["pct_excesso"] *= 100
+    return g.reset_index()
+
+
+def fig_velocidade(p, destino):
+    """Mapa de calor: % do tempo acima do limite por hexágono (e velocidade média)."""
+    from matplotlib.collections import PolyCollection
+    v = velocidade_por_hex(p)
+    polys = [[(lon, lat) for lat, lon in h3.cell_to_boundary(c)] for c in v["h3"]]
+    fig, ax = plt.subplots(1, 2, figsize=(14, 6.6))
+    for a, col, cmap, titulo, rot in [
+            (ax[0], "vel_media", "viridis", "Velocidade média em movimento", "km/h"),
+            (ax[1], "pct_excesso", "YlOrRd", "% dos registros acima do limite da via + 10%", "%")]:
+        pc = PolyCollection(polys, array=v[col].to_numpy(), cmap=cmap, edgecolors="none")
+        a.add_collection(pc)
+        a.autoscale_view()
+        a.set_aspect(1 / np.cos(np.radians(p["lat_suave"].mean())))
+        a.set_xticks([]); a.set_yticks([])
+        for sp in a.spines.values():
+            sp.set_visible(False)
+        a.set_title(titulo, fontsize=12)
+        cb = fig.colorbar(pc, ax=a, shrink=0.7, pad=0.01)
+        cb.set_label(rot)
+    fig.suptitle("Velocidade por via (hexágonos H3 res. 10, ~0,015 km²; mínimo de 3 veículos)", fontsize=13)
+    fig.tight_layout(); fig.savefig(destino, dpi=150); plt.close(fig)
+
+
+def fig_trajetoria_roubo(pontos, alertas, destino):
+    """Trajetória de um furto por guincho e de um roubo com bloqueador de sinal."""
+    if alertas is None or alertas.empty:
+        return
+    casos = []
+    for tipo in ["movimento_sem_ignicao", "silencio_em_movimento"]:
+        a = alertas[(alertas["tipo"] == tipo) & (alertas["prioridade"] == "alta")]
+        if len(a):
+            casos.append((tipo, a.iloc[0]))
+    if not casos:
+        return
+    fig, axs = plt.subplots(1, len(casos), figsize=(7 * len(casos), 6.4))
+    axs = np.atleast_1d(axs)
+    fundo = pontos.iloc[::8]
+    for ax, (tipo, a) in zip(axs, casos):
+        ax.scatter(fundo["lon_suave"], fundo["lat_suave"], s=0.2, color="#e5e8e8", zorder=1)
+        oc = alertas[alertas["ocorrencia_id"] == a["ocorrencia_id"]]
+        g = pontos[(pontos["veiculo_id"] == a["veiculo_id"]) &
+                   pontos["ts"].between(oc["ts_inicio"].min() - pd.Timedelta(minutes=10),
+                                        oc["ts_alerta"].max() + pd.Timedelta(minutes=40))].sort_values("ts")
+        if tipo == "movimento_sem_ignicao":
+            mov = g[g["ignicao"] == 0]
+            ax.plot(mov["lon_suave"], mov["lat_suave"], "-", color="#c0392b", lw=2.2, zorder=3,
+                    label="trajeto com ignição desligada (guincho)")
+            titulo = "Furto por guincho: o veículo anda sem ignição"
+        else:
+            dt = g["t"].diff().to_numpy()
+            k = int(np.nanargmax(dt))
+            antes, depois = g.iloc[:k], g.iloc[k:]
+            ax.plot(antes["lon_suave"], antes["lat_suave"], "-", color="#2471a3", lw=2.2, zorder=3,
+                    label="último trecho transmitido")
+            ax.plot(depois["lon_suave"], depois["lat_suave"], "-", color="#c0392b", lw=2.2, zorder=3,
+                    label="trecho após o sinal voltar")
+            ax.plot([antes["lon_suave"].iloc[-1], depois["lon_suave"].iloc[0]],
+                    [antes["lat_suave"].iloc[-1], depois["lat_suave"].iloc[0]], "--", color="#7f8c8d",
+                    lw=1.5, zorder=2, label=f"silêncio de {dt[k] / 60:.0f} min (bloqueador)")
+            titulo = "Roubo com bloqueador: o rastreador some e reaparece longe"
+        ax.scatter(g["lon_suave"].iloc[0], g["lat_suave"].iloc[0], s=120, marker="o", color="#1b2631",
+                   zorder=4, label="local onde estava estacionado")
+        ax.scatter(g["lon_suave"].iloc[-1], g["lat_suave"].iloc[-1], s=160, marker="X", color="#c0392b",
+                   zorder=4, label="última posição (para a equipe de pronta-resposta)")
+        hora = a["ts_inicio"].tz_convert("America/Sao_Paulo")
+        ax.set_title(f"{titulo}\n{hora:%d/%m %H:%M}, prioridade {a['prioridade']}", fontsize=11)
+        ax.set_aspect(1 / np.cos(np.radians(pontos["lat_suave"].mean())))
+        ax.set_xticks([]); ax.set_yticks([])
+        for sp in ax.spines.values():
+            sp.set_visible(False)
+        ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.01), fontsize=8, frameon=False, ncol=2)
+    fig.tight_layout(); fig.savefig(destino, dpi=150); plt.close(fig)
+
+
+def gerar_tudo(p, ev, zonas, score, anom, descartados, gab=None, alertas=None, pontos=None,
+               ev_db=None, ev_hdb=None, kdist=None):
+    FIG.mkdir(parents=True, exist_ok=True)
+    mapa_zonas(p, ev, zonas, anom, descartados, gab, alertas=alertas, ev_db=ev_db, pontos=pontos)
+    fig_mapa_h3(p, zonas, alertas, gab, FIG / "00_mapa_zonas_h3.png")
+    fig_velocidade(p, FIG / "07_velocidade_por_via.png")
+    if pontos is not None:
+        fig_trajetoria_roubo(pontos, alertas, FIG / "08_trajetoria_roubo.png")
+    if ev_db is not None:
+        fig_dbscan(ev_db, ev_hdb, kdist, gab, FIG / "06_dbscan_hdbscan.png")
+    if alertas is not None and pontos is not None:
+        fig_roubo(pontos, alertas, FIG / "05_alerta_roubo.png")
+    fig_limpeza(p, descartados, FIG / "01_limpeza_gps.png")
+    fig_freada(p, ev, FIG / "02_frenagem_brusca.png")
+    fig_zonas(zonas, FIG / "03_top_zonas_h3.png")
+    fig_score(score, gab, FIG / "04_score_motoristas.png")

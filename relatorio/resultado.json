@@ -1,0 +1,191 @@
+{
+  "ingestao": {
+    "arquivos": 12,
+    "linhas_bronze": 308957,
+    "linhas_quarentena": 0,
+    "veiculos": 15
+  },
+  "qualidade": [
+    {
+      "regra": "mantido",
+      "pontos": 305039,
+      "pct": 98.525
+    },
+    {
+      "regra": "duplicado",
+      "pontos": 3063,
+      "pct": 0.989
+    },
+    {
+      "regra": "hdop_alto",
+      "pontos": 858,
+      "pct": 0.277
+    },
+    {
+      "regra": "salto",
+      "pontos": 344,
+      "pct": 0.111
+    },
+    {
+      "regra": "fora_da_area",
+      "pontos": 301,
+      "pct": 0.097
+    }
+  ],
+  "pontos_criticos": {
+    "dbscan": {
+      "pontos_criticos": 7,
+      "pct_eventos_em_cluster": 17.0,
+      "pct_concorda_com_h3_alto": 71.4
+    },
+    "hdbscan": {
+      "pontos_criticos": 22,
+      "pct_eventos_em_cluster": 67.1,
+      "pct_concorda_com_h3_alto": 31.8
+    }
+  },
+  "gold": {
+    "viagens": 786,
+    "paradas": 871,
+    "eventos": 3486,
+    "hexagonos": 837,
+    "motoristas": 15,
+    "alertas_seguranca": 30,
+    "ocorrencias_seguranca": 10
+  },
+  "validacao": {
+    "saltos_gps": {
+      "precisao": 0.997,
+      "recall": 0.978,
+      "reais": 1225,
+      "detectados": 1202
+    },
+    "viagens": {
+      "reais": 788,
+      "detectadas": 786,
+      "precisao": 0.99,
+      "recall": 0.987
+    },
+    "freada_brusca": {
+      "reais": 262,
+      "detectados": 175,
+      "precisao": 0.96,
+      "recall": 0.641
+    },
+    "arrancada_brusca": {
+      "reais": 500,
+      "detectados": 420,
+      "precisao": 0.988,
+      "recall": 0.83
+    },
+    "hotspots": {
+      "posicao_no_ranking": [
+        2,
+        3,
+        4,
+        1
+      ],
+      "hexagonos_publicaveis": 381,
+      "no_top_10": 4
+    },
+    "hotspots_dbscan": {
+      "posicao_por_n_eventos": [
+        1,
+        2,
+        4,
+        3
+      ],
+      "pontos_criticos": 7,
+      "recuperados": 4
+    },
+    "hotspots_hdbscan": {
+      "posicao_por_n_eventos": [
+        3,
+        15,
+        8,
+        2
+      ],
+      "pontos_criticos": 22,
+      "recuperados": 4
+    },
+    "score": {
+      "spearman_score_total": 0.954,
+      "spearman_comportamento": 0.944
+    },
+    "uso_indevido": {
+      "viagens_reais": 8,
+      "encontradas_no_segmento": 8,
+      "sinalizadas_como_anomalas": 4,
+      "total_sinalizadas": 16,
+      "posicoes_no_ranking": [
+        3,
+        5,
+        7,
+        12,
+        17,
+        18,
+        19,
+        38
+      ]
+    },
+    "roubos": {
+      "casos": [
+        {
+          "modo": "reboque",
+          "detectado": true,
+          "minutos_ate_alerta": 0.2,
+          "tipos": [
+            "movimento_sem_ignicao"
+          ]
+        },
+        {
+          "modo": "jammer",
+          "detectado": true,
+          "minutos_ate_alerta": 4.0,
+          "tipos": [
+            "reaparecimento_distante",
+            "silencio_em_movimento"
+          ]
+        },
+        {
+          "modo": "reboque",
+          "detectado": true,
+          "minutos_ate_alerta": 0.1,
+          "tipos": [
+            "movimento_sem_ignicao"
+          ]
+        },
+        {
+          "modo": "jammer",
+          "detectado": true,
+          "minutos_ate_alerta": 4.0,
+          "tipos": [
+            "reaparecimento_distante",
+            "silencio_em_movimento"
+          ]
+        },
+        {
+          "modo": "reboque",
+          "detectado": true,
+          "minutos_ate_alerta": 0.2,
+          "tipos": [
+            "movimento_sem_ignicao"
+          ]
+        },
+        {
+          "modo": "jammer",
+          "detectado": true,
+          "minutos_ate_alerta": 4.0,
+          "tipos": [
+            "reaparecimento_distante",
+            "silencio_em_movimento"
+          ]
+        }
+      ],
+      "detectados": 6,
+      "reais": 6,
+      "ocorrencias_geradas": 10,
+      "ocorrencias_falsas": 4
+    }
+  }
+}
