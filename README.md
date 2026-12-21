@@ -45,7 +45,7 @@ Como a simulação tem gabarito, cada etapa foi medida:
 | Map matching / OSM / OSRM | HMM + Viterbi na grade (`malha.py`) e no **grafo real do OpenStreetMap** (`osm.py`, GeoPandas + networkx); cliente OSRM `/match` (`osrm.py`) e OSRM no `docker-compose.yml` |
 | H3 / S2 / Geohash | zonas H3 com bayesiano empírico (`zonas.py`); comparação **H3 x S2 x Geohash** (`grades.py`) |
 | GeoPandas / Shapely | vias do OSM como GeoDataFrame em SIRGAS 2000 / UTM 23S, **cercas eletrônicas** com `sjoin` e buffers, STRtree, exportação **GeoPackage/GeoJSON** (`cercas.py`, `osm.py`) |
-| Mapas de eventos e zonas de risco | `mapas.py`: mapa folium com camadas + 11 figuras |
+| Mapas de eventos e zonas de risco | `mapas.py`: mapa folium com camadas + 12 figuras |
 | Anomalias | Isolation Forest (`anomalias.py`), alertas de roubo (`seguranca.py`), cercas (`cercas.py`) |
 | DBSCAN / HDBSCAN | pontos críticos e locais habituais de parada (`agrupamentos.py`, `anomalias.py`) |
 | Scores de risco | `score.py` (comportamento + exposição, com encolhimento bayesiano) |

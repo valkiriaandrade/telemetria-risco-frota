@@ -438,6 +438,45 @@ def fig_kalman(pontos, gab, destino, val=None):
     fig.tight_layout(); fig.savefig(destino, dpi=150); plt.close(fig)
 
 
+def fig_cercas(pontos, cercas, alertas_cerca, destino):
+    """Cercas das bases (GeoPandas) e as saídas de madrugada que dispararam alerta."""
+    import geopandas as gpd
+    if cercas is None or alertas_cerca is None or alertas_cerca.empty:
+        return
+    c = cercas.copy()
+    c["centro"] = c.geometry.centroid
+    bases = []                                            # agrupa cercas sobrepostas (mesmo pátio)
+    for _, r in c.iterrows():
+        for b in bases:
+            if b["centro"].distance(r["centro"]) < 500:
+                b["ids"].append(r["veiculo_id"]); break
+        else:
+            bases.append({"centro": r["centro"], "ids": [r["veiculo_id"]]})
+    fig, axs = plt.subplots(1, len(bases), figsize=(5.2 * len(bases), 5.4))
+    axs = np.atleast_1d(axs)
+    pts = gpd.GeoDataFrame(pontos[["veiculo_id", "ts", "lat_suave", "lon_suave"]],
+                           geometry=gpd.points_from_xy(pontos["lon_suave"], pontos["lat_suave"]),
+                           crs="EPSG:4326").to_crs("EPSG:31983")
+    al = gpd.GeoDataFrame(alertas_cerca, geometry=gpd.points_from_xy(alertas_cerca["lon"], alertas_cerca["lat"]),
+                          crs="EPSG:4326").to_crs("EPSG:31983")
+    for ax, b in zip(axs, bases):
+        cx, cy = b["centro"].x, b["centro"].y
+        c[c["veiculo_id"].isin(b["ids"])].plot(ax=ax, facecolor="#6c3483", alpha=0.12, edgecolor="#6c3483", lw=1.2)
+        sub = al[al["veiculo_id"].isin(b["ids"])]
+        for _, a in sub.iterrows():
+            tr = pts[(pts["veiculo_id"] == a["veiculo_id"]) & pts["ts"].between(a["ts_alerta"] - pd.Timedelta(minutes=3),
+                                                                                a["ts_alerta"] + pd.Timedelta(minutes=6))]
+            ax.plot(tr.geometry.x, tr.geometry.y, "-", color="#c0392b", lw=1.3, alpha=0.8)
+        ax.plot(sub.geometry.x, sub.geometry.y, "o", ms=8, mfc="white", mec="#c0392b", mew=2)
+        ax.set_xlim(cx - 1500, cx + 1500); ax.set_ylim(cy - 1500, cy + 1500); ax.set_aspect("equal")
+        ax.set_xticks([]); ax.set_yticks([]); ax.set_xlabel(""); ax.set_ylabel("")
+        ax.set_title(f"Base com {len(b['ids'])} veículos: {len(sub)} saída(s) de madrugada", fontsize=11)
+        ax.plot([cx + 700, cx + 1200], [cy - 1350, cy - 1350], color="#333", lw=2)
+        ax.text(cx + 950, cy - 1300, "500 m", ha="center", fontsize=8)
+    fig.suptitle("Cercas eletrônicas aprendidas das paradas (roxo) e saídas entre 0h e 5h (vermelho)", fontsize=12.5)
+    fig.tight_layout(rect=(0, 0, 1, 0.94)); fig.savefig(destino, dpi=150); plt.close(fig)
+
+
 def gerar_tudo(p, ev, zonas, score, anom, descartados, gab=None, alertas=None, pontos=None,
                ev_db=None, ev_hdb=None, kdist=None, cercas=None, alertas_cerca=None, osm_pts=None,
                val_suavizacao=None):
@@ -447,6 +486,8 @@ def gerar_tudo(p, ev, zonas, score, anom, descartados, gab=None, alertas=None, p
     if osm_pts is not None:
         from . import osm
         osm.figura_map_matching(osm.carregar_vias(), pd.read_parquet(osm_pts), FIG / "09_map_matching_osm.png")
+    if pontos is not None:
+        fig_cercas(pontos, cercas, alertas_cerca, FIG / "11_cercas_eletronicas.png")
     if gab is not None and "posicoes" in gab and pontos is not None:
         fig_kalman(pontos, gab, FIG / "10_kalman_curva.png", val_suavizacao)
     fig_mapa_h3(p, zonas, alertas, gab, FIG / "00_mapa_zonas_h3.png")
