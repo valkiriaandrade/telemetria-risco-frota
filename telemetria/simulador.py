@@ -147,7 +147,7 @@ class _Trajeto:
             s = s_novo
 
             if t % intervalo_s == 0:
-                pontos.append((t, p[0], p[1], v, rumo, 1))
+                pontos.append((t, p[0], p[1], v, rumo, 1, round(self.lim[k] * 3.6, 1)))
             t += 1
 
             pos_r, vmax_r, espera = self.rest[ci]
@@ -156,7 +156,7 @@ class _Trajeto:
                     v = 0.0
                     for _ in range(int(espera)):
                         if t % intervalo_s == 0:
-                            pontos.append((t, p[0], p[1], 0.0, rumo, 1))
+                            pontos.append((t, p[0], p[1], 0.0, rumo, 1, round(self.lim[k] * 3.6, 1)))
                         t += 1
                 ci += 1
                 if ci >= len(self.rest):
@@ -202,7 +202,7 @@ def simular(n_veiculos=15, n_dias=10, inicio="2026-11-03", seed=42, intervalo_s=
     def parado(veic, xy, t_ini, dur_s, rumo):
         for t in range(int(t_ini), int(t_ini + dur_s), 60):
             linhas.append((veic.placa, veic.motorista_id, t, xy[0] + rng.normal(0, 6),
-                           xy[1] + rng.normal(0, 6), 0.0, rumo, 0, True))
+                           xy[1] + rng.normal(0, 6), 0.0, rumo, 0, True, np.nan))
 
     for m in motoristas:
         pref = rng.choice(len(clientes), 12, replace=False)   # carteira de clientes do veículo
@@ -223,8 +223,8 @@ def simular(n_veiculos=15, n_dias=10, inicio="2026-11-03", seed=42, intervalo_s=
                 pts, evs, t_fim = tr.rodar(t, intervalo_s)
                 vid += 1
                 viagens_rows.append((vid, m.motorista_id, m.placa, t, t_fim, "normal"))
-                linhas.extend((m.placa, m.motorista_id, tt, x, y, vv, rr, ig, True)
-                              for tt, x, y, vv, rr, ig in pts)
+                linhas.extend((m.placa, m.motorista_id, tt, x, y, vv, rr, ig, True, lv)
+                              for tt, x, y, vv, rr, ig, lv in pts)
                 ev_rows.extend((m.motorista_id, tipo, tt, pp[0], pp[1], vv * 3.6, vid)
                                for tipo, tt, pp, vv in evs)
                 dur = rng.uniform(10, 35) * 60
@@ -243,8 +243,8 @@ def simular(n_veiculos=15, n_dias=10, inicio="2026-11-03", seed=42, intervalo_s=
             pts, evs, t_fim = tr.rodar(t, intervalo_s)
             vid += 1
             viagens_rows.append((vid, m.motorista_id, m.placa, t, t_fim, "uso_indevido"))
-            linhas.extend((m.placa, m.motorista_id, tt, x, y, vv, rr, ig, True)
-                          for tt, x, y, vv, rr, ig in pts)
+            linhas.extend((m.placa, m.motorista_id, tt, x, y, vv, rr, ig, True, lv)
+                          for tt, x, y, vv, rr, ig, lv in pts)
             ev_rows.extend((m.motorista_id, tipo, tt, pp[0], pp[1], vv * 3.6, vid)
                            for tipo, tt, pp, vv in evs)
             parado(m, xy[-1], t_fim, 600, 0.0)
@@ -270,11 +270,12 @@ def simular(n_veiculos=15, n_dias=10, inicio="2026-11-03", seed=42, intervalo_s=
                       agressividade_extra=0.75 if modo == "reboque" else 1.2)
         pts, _, t_fim = tr.rodar(t, intervalo_s)
         if modo == "reboque":
-            novos = [(m.placa, m.motorista_id, tt, x, y, vv, rr, 0, True) for tt, x, y, vv, rr, _ in pts]
+            novos = [(m.placa, m.motorista_id, tt, x, y, vv, rr, 0, True, lv)
+                     for tt, x, y, vv, rr, _, lv in pts]
         else:
             corte_ini, corte_fim = t + 40, t_fim - 60       # mudo quase o trajeto todo
-            novos = [(m.placa, m.motorista_id, tt, x, y, vv, rr, 1, True)
-                     for tt, x, y, vv, rr, _ in pts if tt < corte_ini or tt > corte_fim]
+            novos = [(m.placa, m.motorista_id, tt, x, y, vv, rr, 1, True, lv)
+                     for tt, x, y, vv, rr, _, lv in pts if tt < corte_ini or tt > corte_fim]
         for linha in novos:
             linhas.append(linha)
         parado(m, xy[-1], t_fim, 1800, 0.0)               # desmanche / ponto de entrega
@@ -282,9 +283,10 @@ def simular(n_veiculos=15, n_dias=10, inicio="2026-11-03", seed=42, intervalo_s=
         roubos_rows.append((vid, m.motorista_id, m.placa, modo, t, t_fim))
 
     df = pd.DataFrame(linhas, columns=["placa", "motorista_id", "t", "x", "y", "v_ms",
-                                       "direcao", "ignicao", "valido"])
+                                       "direcao", "ignicao", "valido", "limite_verd"])
     df["ignicao"] = df["ignicao"].astype(int)
     df = df.sort_values(["placa", "t"]).reset_index(drop=True)
+    df["x_verd"], df["y_verd"] = df["x"], df["y"]     # posição verdadeira, antes do ruído
     df = _injetar_ruido(df, rng)
 
     lat, lon = metros_para_latlon(df["x"].to_numpy(), df["y"].to_numpy(), malha.lat0, malha.lon0)
@@ -311,8 +313,17 @@ def simular(n_veiculos=15, n_dias=10, inicio="2026-11-03", seed=42, intervalo_s=
         "roubos": pd.DataFrame(roubos_rows, columns=["viagem_verdade", "motorista_id", "placa", "modo",
                                                      "t_ini", "t_fim"]),
         "ruido": df[["placa", "ts", "ruido"]],
+        # posição e limite verdadeiros de cada ponto (para medir Kalman e map matching)
+        "posicoes": _posicoes_verdadeiras(df, malha),
     }
     return raw, gabarito
+
+
+def _posicoes_verdadeiras(df, malha):
+    lat, lon = metros_para_latlon(df["x_verd"].to_numpy(), df["y_verd"].to_numpy(), malha.lat0, malha.lon0)
+    out = pd.DataFrame({"placa": df["placa"], "ts": df["ts"], "lat_verd": lat, "lon_verd": lon,
+                        "v_ms": df["v_ms"], "limite_verd": df["limite_verd"]})
+    return out.drop_duplicates(["placa", "ts"]).reset_index(drop=True)
 
 
 def _injetar_ruido(df, rng):

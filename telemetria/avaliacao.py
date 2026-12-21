@@ -129,3 +129,67 @@ def avaliar(gab: dict, descartados, viagens, ev, zonas, score, anom, alertas=Non
                          "reais": len(rb), "ocorrencias_geradas": len(oc_total),
                          "ocorrencias_falsas": len(oc_total - oc_reais)}
     return res
+
+
+def avaliar_posicao_e_vias(gab: dict, pontos: pd.DataFrame, p_viagem: pd.DataFrame) -> dict:
+    """
+    Compara, contra a posição e o limite verdadeiros do simulador:
+      * suavização: bruto x mediana móvel x Kalman (só ida) x Kalman + RTS (erro em metros);
+      * map matching: via mais próxima x mais próxima + rumo x HMM x HMM + rumo (% de pontos
+        com o limite de velocidade certo).
+    Só pontos em movimento (> 2 m/s), onde a suavização e o map matching importam.
+    """
+    from .kalman import kalman_trajetorias
+    from .malha import Malha
+    if "posicoes" not in gab:
+        return {}
+    g = gab["posicoes"].copy()
+    g["veiculo_id"] = g["placa"].map(lambda p: pseudonimizar(p, "V"))
+    g["ts"] = pd.to_datetime(g["ts"], utc=True)
+    g = g.drop(columns="placa")
+    m = pontos.merge(g, on=["veiculo_id", "ts"], how="inner")
+    m["lat_kf_ida"], m["lon_kf_ida"] = kalman_trajetorias(m, suavizar=False)
+    mov = m[m["v_ms"] > 2]
+    suav = {}
+    for nome, (a, b) in {"bruto": ("lat", "lon"), "mediana_movel": ("lat_mediana", "lon_mediana"),
+                         "kalman_so_ida": ("lat_kf_ida", "lon_kf_ida"),
+                         "kalman_rts": ("lat_suave", "lon_suave")}.items():
+        e = haversine_m(mov[a].to_numpy(), mov[b].to_numpy(), mov["lat_verd"].to_numpy(), mov["lon_verd"].to_numpy())
+        suav[nome] = {"rmse_m": round(float(np.sqrt(np.mean(e ** 2))), 2),
+                      "p95_m": round(float(np.percentile(e, 95)), 2)}
+
+    pv = p_viagem.merge(g[["veiculo_id", "ts", "limite_verd", "v_ms"]], on=["veiculo_id", "ts"])
+    pv = pv[(pv["v_ms"] > 2) & pv["limite_verd"].notna()].sort_values(["viagem_id", "t"])
+    verdade = pv["limite_verd"].round().to_numpy()
+    malha = Malha()
+    mm = {}
+    lim, _, _ = malha.map_matching(pv["lat_suave"], pv["lon_suave"])
+    mm["via_mais_proxima"] = lim
+    lim, _, _ = malha.map_matching(pv["lat_suave"], pv["lon_suave"], pv["direcao"])
+    mm["mais_proxima_com_rumo"] = lim
+    lim, _, _ = malha.map_matching_hmm(pv["lat_suave"], pv["lon_suave"], pv["viagem_id"])
+    mm["hmm_viterbi"] = lim
+    mm["hmm_viterbi_com_rumo"] = pv["limite_kmh"].to_numpy()
+    acertos = {k: round(100 * float(np.mean(v == verdade)), 2) for k, v in mm.items()}
+    return {"suavizacao_gps": suav, "map_matching_pct_limite_certo": acertos, "pontos_avaliados": len(pv)}
+
+
+def avaliar_cercas(gab: dict, alertas_cerca: pd.DataFrame) -> dict:
+    """Quantas saídas de madrugada da base (roubos + uso indevido) a cerca pegou, e quantos falsos."""
+    if not len(alertas_cerca):
+        return {"alertas": 0}
+    a = alertas_cerca.assign(t=segundos_epoca(alertas_cerca["ts_alerta"]))
+    usados, res = set(), {}
+    gv = gab["viagens"]
+    ida = gv[gv["tipo"] == "uso_indevido"].iloc[::2]          # cada caso = ida + volta; a saída é a ida
+    for nome, df in (("roubos", gab.get("roubos", pd.DataFrame())), ("uso_indevido", ida)):
+        achou = 0
+        for r in df.itertuples():
+            v = pseudonimizar(r.placa, "V")
+            c = a.index[(a["veiculo_id"] == v) & (a["t"] >= r.t_ini - 120) & (a["t"] <= r.t_fim)]
+            usados |= set(c)
+            achou += int(len(c) > 0)
+        res[nome] = {"casos": len(df), "detectados": achou}
+    res["alertas"] = len(a)
+    res["falsos"] = len(a) - len(usados)
+    return res

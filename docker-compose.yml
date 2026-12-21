@@ -1,0 +1,54 @@
+# Sobe o ambiente completo:   docker compose up --build
+#   api         FastAPI servindo a camada gold          http://localhost:8000/docs
+#   fornecedor  API do rastreador simulada (extração)   http://localhost:9000/docs
+#   clickhouse  banco colunar para o volume real         http://localhost:8123
+#   osrm        map matching no grafo do OSM (SP)        http://localhost:5000
+# O OSRM precisa preparar o grafo na primeira vez (perfil "osrm-preparo"):
+#   docker compose --profile preparo run --rm osrm-preparo
+services:
+  api:
+    build: .
+    ports: ["8000:8000"]
+    environment:
+      TELEMETRIA_CHAVE_HMAC: ${TELEMETRIA_CHAVE_HMAC:-troque-esta-chave}
+    depends_on: [clickhouse]
+
+  fornecedor:
+    build: .
+    command: ["uvicorn", "telemetria.fonte_api:app", "--host", "0.0.0.0", "--port", "9000"]
+    ports: ["9000:9000"]
+    environment:
+      TELEMETRIA_API_TOKEN: ${TELEMETRIA_API_TOKEN:-token-de-desenvolvimento}
+      FALHA_503_PCT: "0.05"
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8
+    ports: ["8123:8123", "9009:9000"]
+    environment:
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+    volumes:
+      - ./clickhouse/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+      - clickhouse-dados:/var/lib/clickhouse
+    ulimits:
+      nofile: {soft: 262144, hard: 262144}
+
+  osrm-preparo:
+    image: osrm/osrm-backend:latest
+    profiles: ["preparo"]
+    working_dir: /dados
+    volumes: ["./data/osrm:/dados"]
+    entrypoint: ["sh", "-c"]
+    command:
+      - >
+        wget -nc https://download.geofabrik.de/south-america/brazil/sudeste-latest.osm.pbf &&
+        osrm-extract -p /opt/car.lua sudeste-latest.osm.pbf &&
+        osrm-partition sudeste-latest.osrm && osrm-customize sudeste-latest.osrm
+
+  osrm:
+    image: osrm/osrm-backend:latest
+    ports: ["5000:5000"]
+    volumes: ["./data/osrm:/dados"]
+    command: ["osrm-routed", "--algorithm", "mld", "--max-matching-size", "5000", "/dados/sudeste-latest.osrm"]
+
+volumes:
+  clickhouse-dados:

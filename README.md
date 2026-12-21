@@ -1,14 +1,16 @@
 # Telemetria veicular: do GPS bruto ao risco
 
-Pipeline de ponta a ponta em Python para dados de rastreadores veiculares: limpa o ruído do GPS,
-reconstrói viagens e paradas, mede o comportamento ao volante, mapeia zonas de risco em hexágonos
-H3, encontra pontos críticos com DBSCAN/HDBSCAN, gera um score de risco por motorista e dispara
-alertas de possível roubo ou furto (guincho e bloqueador de sinal). Tudo validado contra um gabarito.
+Pipeline de ponta a ponta em Python para dados de rastreadores veiculares: extrai os dados da API do
+rastreador, limpa o ruído do GPS (regras + filtro de Kalman), reconstrói viagens e paradas, casa o
+trajeto com as vias (map matching por HMM, inclusive nas ruas reais do OpenStreetMap), mede o
+comportamento ao volante, mapeia zonas de risco em hexágonos H3, encontra pontos críticos com
+DBSCAN/HDBSCAN, gera um score de risco por motorista e dispara alertas de possível roubo ou furto
+(guincho, bloqueador de sinal e saída da cerca eletrônica de madrugada). Tudo validado contra um gabarito.
 
 ```
-API do rastreador ─► raw (CSV.gz) ─► bronze (Parquet) ─► silver (pontos limpos) ─► gold ─► API / mapa / SQL
-                                      tipagem, contrato,   filtros de ruído,         viagens, eventos, H3,
-                                      pseudonimização      viagens e paradas         clusters, score, alertas
+API do rastreador ─► raw (CSV.gz) ─► bronze (Parquet) ─► silver (pontos limpos) ─► gold ─► API / mapa / SQL / ClickHouse
+ paginação, retry,     incremental,     contrato, tipos,     ruído, Kalman, viagens,    eventos, H3, DBSCAN, score,
+ marca d'água          idempotente      pseudonimização      paradas, map matching      alertas, cercas (GeoPackage)
 ```
 
 ## Resultados em 30 segundos
@@ -18,14 +20,40 @@ Como a simulação tem gabarito, cada etapa foi medida:
 
 | Etapa | Resultado medido |
 |---|---|
-| Filtro de saltos de GPS (multipercurso) | precisão 99,7%, recall 97,8% |
-| Viagens reconstruídas (stay points) | 786 de 788, precisão 99%, recall 98,7% |
-| Frenagens bruscas (só GPS, 2 s) | precisão 96%, recall 64% (limite físico da amostragem, ver abaixo) |
-| Arrancadas bruscas | precisão 98,8%, recall 83% |
-| Cruzamentos perigosos (4 no gabarito) | os 4 nas 4 primeiras posições do ranking H3, entre 381 hexágonos; os 4 também achados pelo DBSCAN |
-| Score de risco x agressividade real | correlação de Spearman 0,95 |
-| Roubos simulados (3 por guincho, 3 com bloqueador) | 6 de 6 detectados; guincho em ~10 s; bloqueador em 4 min (watchdog); 4 ocorrências falsas de 10 |
-| Uso indevido de madrugada (8 viagens) | 4 marcadas pelo Isolation Forest; as 8 entre as 38 mais suspeitas de 786 |
+| Filtro de saltos de GPS (multipercurso) | precisão 99,9%, recall 97,8% |
+| Suavização do GPS (erro em relação à posição real) | bruto 5,2 m → mediana móvel 3,9 m → **Kalman + RTS 2,7 m** (p95: 9,3 → 4,0 m) |
+| Viagens reconstruídas (stay points) | 784 de 788, precisão 99%, recall 98,7% |
+| Frenagens bruscas (só GPS, 2 s) | precisão 100%, recall 64% (limite físico da amostragem, ver abaixo) |
+| Arrancadas bruscas | precisão 99%, recall 83% |
+| Map matching nas **ruas reais do Ipiranga (OSM)** | limite de velocidade certo: 93% → **98%** (GPS bom) e 80% → **88%** (GPS ruim, 15 m), via mais próxima → HMM |
+| Cruzamentos perigosos (4 no gabarito) | os 4 nas 4 primeiras posições do ranking H3 (entre 381 hexágonos); os 4 também achados pelo DBSCAN |
+| Score de risco x agressividade real | correlação de Spearman 0,91 |
+| Roubos simulados (3 por guincho, 3 com bloqueador) | 6 de 6 detectados pelas regras de sinal; guincho em ~10 s; bloqueador em 4 min |
+| Cerca eletrônica da base (saída entre 0h e 5h) | 6 de 6 roubos e 4 de 4 usos indevidos, **nenhum alarme falso** |
+| Uso indevido de madrugada (8 viagens) | 4 marcadas pelo Isolation Forest; as 8 entre as 38 mais suspeitas de 784 |
+
+## Requisitos da vaga x onde estão no código
+
+| Requisito | Onde |
+|---|---|
+| Python, POO, testes | `telemetria/` (dataclasses `Limiares`, `Malha`, `Motorista`), `tests/` com **28 testes** (pytest) |
+| APIs | extração com retry/backoff em `extracao.py` contra a API do fornecedor (`fonte_api.py`); API de consumo em `api.py` (FastAPI) |
+| ETL e camadas | raw → bronze → silver → gold (`ingestao.py`, `limpeza.py`, `viagens.py`, `eventos.py`, ...), carga **incremental** e idempotente |
+| Parquet | bronze particionada por data; silver e gold em Parquet; leitura com DuckDB e ClickHouse |
+| Filtros de ruído de GPS | regras (`limpeza.py`) + **filtro de Kalman com suavizador RTS** (`kalman.py`) |
+| Viagens, paradas, distâncias, velocidades | stay points (`viagens.py`), haversine e velocidade implícita (`geo.py`) |
+| Map matching / OSM / OSRM | HMM + Viterbi na grade (`malha.py`) e no **grafo real do OpenStreetMap** (`osm.py`, GeoPandas + networkx); cliente OSRM `/match` (`osrm.py`) e OSRM no `docker-compose.yml` |
+| H3 / S2 / Geohash | zonas H3 com bayesiano empírico (`zonas.py`); comparação **H3 x S2 x Geohash** (`grades.py`) |
+| GeoPandas / Shapely | vias do OSM como GeoDataFrame em SIRGAS 2000 / UTM 23S, **cercas eletrônicas** com `sjoin` e buffers, STRtree, exportação **GeoPackage/GeoJSON** (`cercas.py`, `osm.py`) |
+| Mapas de eventos e zonas de risco | `mapas.py`: mapa folium com camadas + 11 figuras |
+| Anomalias | Isolation Forest (`anomalias.py`), alertas de roubo (`seguranca.py`), cercas (`cercas.py`) |
+| DBSCAN / HDBSCAN | pontos críticos e locais habituais de parada (`agrupamentos.py`, `anomalias.py`) |
+| Scores de risco | `score.py` (comportamento + exposição, com encolhimento bayesiano) |
+| DuckDB | `sql/consultas_duckdb.sql`, `api.py` |
+| ClickHouse | `clickhouse/schema.sql` (MergeTree, partição mensal, `geoToH3` materializado, materialized view com `AggregatingMergeTree`, TTL) e `clickhouse/consultas.sql`, testados com **chdb** |
+| Docker | `Dockerfile` e `docker-compose.yml` (API, API do fornecedor, ClickHouse, OSRM) |
+| Orquestração e CI | DAG do Airflow (`orquestracao/dag_telemetria.py`) e GitHub Actions (`.github/workflows/ci.yml`) |
+| LGPD | pseudonimização HMAC, cofre fora do lake, k-anonimato nas zonas, TTL no ClickHouse |
 
 ## Como rodar
 
@@ -34,111 +62,166 @@ python -m venv .venv
 .venv\Scripts\activate            # Windows  (Linux/Mac: source .venv/bin/activate)
 pip install -r requirements.txt
 
-python -m telemetria.pipeline      # simula, processa, valida e gera o relatório (~30 s)
-python -m pytest -q                # 19 testes
+python -m telemetria.pipeline      # simula, extrai, processa, valida e gera o relatório (~2 min)
+python -m pytest -q                # 28 testes
+python -m telemetria.pipeline --sem-simular --incremental   # reprocessa só o que chegou de novo
 python -m telemetria.consultas     # consultas SQL (DuckDB) direto nos Parquet
+python -m telemetria.clickhouse_carga   # esquema + consultas no ClickHouse embarcado (chdb)
+python -m telemetria.osm           # map matching nas ruas reais do Ipiranga
 uvicorn telemetria.api:app         # API em http://127.0.0.1:8000/docs
 ```
 
-Com Docker: `docker build -t telemetria . && docker run -p 8000:8000 telemetria`.
+Com Docker: `docker compose up --build` sobe a API, a API do fornecedor e o ClickHouse
+(`python -m telemetria.clickhouse_carga --host localhost` carrega o banco). O OSRM precisa preparar o
+grafo do Sudeste uma vez: `docker compose --profile preparo run --rm osrm-preparo` (baixa ~1 GB do Geofabrik).
 
 Saídas: `relatorio/mapa_zonas_risco.html` (mapa interativo com camadas), `relatorio/figuras/`,
-`relatorio/resultado.json` (todas as métricas) e as tabelas em `data/gold/`.
+`relatorio/resultado.json` (todas as métricas), `data/gold/` (tabelas) e `data/gold/geo/telemetria.gpkg`
+(abre no QGIS).
 
 ## O que cada etapa faz e por quê
 
-**1. Ingestão (`ingestao.py`).** Lê os arquivos do rastreador, valida um contrato de dados (colunas,
-tipos, faixas) e manda o que quebra o contrato para quarentena, em vez de derrubar o pipeline.
-Placa e matrícula viram pseudônimos (HMAC-SHA256 com chave secreta) já na bronze. Grava Parquet
-particionado por data, com arquivo de origem e hora de ingestão (linhagem).
+**1. Extração (`extracao.py`).** A API do fornecedor (`fonte_api.py`, simulada) exige token, pagina os
+dados e falha de vez em quando (HTTP 429 com `Retry-After` e 503). A extração repete com espera
+exponencial e *jitter*, grava cada dia de forma atômica (arquivo temporário + rename) e guarda uma marca
+d'água: dias completos não são baixados de novo; o último dia sempre é, porque dado atrasado chega.
+Na execução de referência, 7 falhas foram absorvidas pelo retry sem perder nenhuma linha.
 
-**2. Limpeza (`limpeza.py`).** Regras em ordem, cada ponto recebe o primeiro motivo de descarte:
-duplicado; fora da área ou (0,0); HDOP > 5; e salto, quando a velocidade implícita até o ponto
-anterior **e** até o próximo passa de 180 km/h (ponto isolado longe dos vizinhos). Depois, filtro de
-mediana móvel para tirar o tremido sem arredondar as curvas como a média faria. Kalman seria o passo
-seguinte quando houver acelerômetro para fundir com o GPS.
+**2. Ingestão (`ingestao.py`).** Valida um contrato de dados (colunas, tipos, faixas) e manda o que quebra
+o contrato para quarentena, em vez de derrubar o pipeline. Placa e matrícula viram pseudônimos
+(HMAC-SHA256 com chave secreta) já na bronze. Grava Parquet particionado por data local, com arquivo de
+origem e hora de ingestão (linhagem). No modo `--incremental`, um hash SHA-256 por arquivo diz o que é
+novo ou mudou, e só as partições afetadas são regravadas. Rodar duas vezes não muda nada (idempotente).
 
-**3. Viagens e paradas (`viagens.py`).** Detecção de *stay points* (Li et al., 2008): parada é ficar
+**3. Limpeza (`limpeza.py`, `kalman.py`).** Regras em ordem, cada ponto recebe o primeiro motivo de
+descarte: duplicado; fora da área ou (0,0); HDOP > 5; e salto, quando a velocidade implícita até o
+ponto anterior **e** até o próximo passa de 180 km/h. Depois, **filtro de Kalman** de velocidade
+constante: o HDOP de cada ponto vira a incerteza da medida (ponto ruim pesa menos) e a inércia do
+veículo segura o tremido. Como o pipeline roda em lote, o **suavizador RTS** passa de trás para frente
+e usa também os pontos seguintes. Resultado no gabarito: erro de 5,2 m (bruto), 3,9 m (mediana móvel),
+4,4 m (Kalman só para frente, que é o que daria para fazer em tempo real) e 2,7 m (Kalman + RTS).
+
+**4. Viagens e paradas (`viagens.py`).** Detecção de *stay points* (Li et al., 2008): parada é ficar
 num raio de 120 m por pelo menos 5 min. Semáforo e trânsito não viram parada. Lacuna de sinal maior
 que 30 min encerra a viagem. A ignição não entra na regra (nem todo rastreador envia) e serve de conferência.
 
-**4. Eventos (`eventos.py`).** Aceleração derivada da velocidade do GPS. Frenagem brusca abaixo de
+**5. Map matching (`malha.py`, `osm.py`, `osrm.py`).** Para saber o limite de velocidade é preciso saber
+em que via o carro está. O método é um **HMM com Viterbi** (Newson & Krumm, 2009): os estados ocultos
+são as vias candidatas; a emissão diz que o GPS cai perto da via certa; a transição diz que a distância
+pela rua entre dois pontos deve ser parecida com a distância em linha reta. O Viterbi escolhe a sequência
+mais provável da viagem inteira, em vez de decidir ponto a ponto.
+- Na grade simulada, o ganho é pequeno (99,5% → 99,9% sem o rumo; com o rumo, os dois métodos chegam a 100%).
+- Nas **ruas reais do Ipiranga** (14 mil trechos do OpenStreetMap, grafo com 11 mil cruzamentos), viagens
+  simuladas pela rota mais rápida mostram a diferença: com GPS bom (5 m), o limite certo sobe de 93% para
+  98% e a via certa de 89% para 94%; com GPS ruim de cânion urbano (15 m), o limite certo sobe de 80% para 88%.
+  O erro que sobra está em avenidas de pista dupla, porque o grafo aqui ignora a mão de direção.
+  Em produção, o OSRM (`osrm.py` + `docker-compose.yml`) faz o mesmo HMM com o grafo completo.
+- As ruas vêm do tema *transportation* da Overture Maps, que é derivado do OSM e fica em GeoParquet no S3:
+  o código lê só os *row groups* cuja bbox cruza o bairro (2 MB em vez do planeta). Também dá para baixar
+  direto do OSM com osmnx (`osm.baixar_osmnx`). Limite de velocidade: tag `maxspeed` do OSM (20% das vias)
+  ou padrão do CTB pela classe da via.
+
+**6. Eventos (`eventos.py`).** Aceleração derivada da velocidade do GPS. Frenagem brusca abaixo de
 −3,5 m/s², arrancada acima de +3,2 m/s², ambas acima de 20 km/h. Excesso de velocidade: mais de 10%
-acima do limite por pelo menos 6 s. O limite vem de um *map matching* simplificado (via mais próxima,
-desempatada pelo rumo do GPS perto de cruzamentos).
+acima do limite da via (vindo do map matching) por pelo menos 6 s.
 
-**5. Zonas de risco H3 (`zonas.py`).** Hexágonos de resolução 9 (~0,1 km²). Taxa = eventos por 100 km
-rodados dentro do hexágono. Hexágono com pouca quilometragem tem taxa alta por acaso, então a taxa é
-ajustada por **bayesiano empírico** (Poisson-Gama), a mesma ideia da credibilidade atuarial: quem tem
-pouca exposição é puxado para a média. Só são publicados hexágonos com ≥ 5 km e ≥ 3 veículos distintos.
+**7. Zonas de risco H3 (`zonas.py`) e a comparação com S2 e Geohash (`grades.py`).** Hexágonos de
+resolução 9 (~0,1 km²). Taxa = eventos por 100 km rodados dentro do hexágono, ajustada por **bayesiano
+empírico** (Poisson-Gama): hexágono com pouca exposição é puxado para a média, a mesma ideia da
+credibilidade atuarial. Só são publicados hexágonos com ≥ 5 km e ≥ 3 veículos distintos.
+Por que H3? Comparando nas mesmas frenagens (`relatorio/grades_h3_s2_geohash.csv`):
 
-**6. Pontos críticos por densidade (`agrupamentos.py`).** DBSCAN com métrica haversine sobre os eventos
+| Grade | Área média | Vizinhos | Cruzamentos perigosos no top 10 |
+|---|---|---|---|
+| H3 res 9 | 0,106 km² | 6, todos à mesma distância | 4 de 4 |
+| S2 nível 15 | 0,065 km² | 8 (lado ≠ diagonal) | 4 de 4 |
+| Geohash 6 | 0,684 km² | 8 (lado ≠ diagonal) | 2 de 4 (célula grande demais) |
+| Geohash 7 | 0,021 km² | 8 (lado ≠ diagonal) | 4 de 4 |
+
+Todas acham os pontos críticos na escala certa. O H3 ganha na suavização entre vizinhos (anel de
+6 equidistantes) e na área estável; o S2 é melhor para cobrir polígonos e indexar em banco; o Geohash
+tem saltos de escala grandes (×32 por nível) e vizinhos com prefixos diferentes nas bordas.
+
+**8. Pontos críticos por densidade (`agrupamentos.py`).** DBSCAN com métrica haversine sobre os eventos
 bruscos (eps = 120 m, escolhido no joelho do gráfico de k-distância) e HDBSCAN para comparação.
 O H3 diz *qual a taxa de cada pedaço fixo do mapa*; o DBSCAN diz *onde os eventos se amontoam*, com o
-formato real, mesmo se um cruzamento cair na borda de dois hexágonos.
-Achado: o DBSCAN deu 7 pontos críticos compactos e achou os 4 cruzamentos do gabarito; o HDBSCAN deu
-22 clusters e "escorreu" ao longo das avenidas, porque eventos em via formam estruturas lineares de
-densidade variável. Para pontos críticos pontuais, DBSCAN com eps calibrado foi melhor aqui.
-DBSCAN também agrupa as **paradas** em locais habituais (depósitos, clientes) para achar paradas fora do padrão.
+formato real. O DBSCAN deu 7 pontos críticos compactos e achou os 4 cruzamentos do gabarito; o HDBSCAN
+deu 22 clusters e "escorreu" ao longo das avenidas. DBSCAN também agrupa as **paradas** em locais
+habituais (depósitos, clientes).
 
-**7. Viagens anômalas (`anomalias.py`).** Isolation Forest (não supervisionado) com atributos da
-viagem e com o quanto o horário foge do padrão **daquele** motorista. Cada viagem marcada leva o
-atributo que mais pesou, para o analista entender o porquê. Limite honesto: uso indevido às 2h de um
-motorista do turno da noite não parece estranho para o modelo; aí entra regra de negócio (janela de
-operação, cerca eletrônica).
+**9. Viagens anômalas (`anomalias.py`).** Isolation Forest (não supervisionado) com atributos da
+viagem e com o quanto o horário foge do padrão **daquele** motorista. Limite honesto: uso indevido às
+2h de um motorista do turno da noite não parece estranho para o modelo; aí entra a cerca eletrônica.
 
-**8. Score de risco (`score.py`).** 75% comportamento (frenagens e arrancadas por 100 km, % do tempo
+**10. Cercas eletrônicas (`cercas.py`).** A base de cada veículo é aprendida dos dados: o local (cluster
+DBSCAN de paradas) onde ele passa mais horas parado. A cerca é o polígono convexo dessas paradas com
+buffer de 150 m, em metros (SIRGAS 2000 / UTM 23S). Um *spatial join* do GeoPandas diz se cada ponto está
+dentro; sair da base entre 0h e 5h gera alerta de prioridade alta. Pegou os 6 roubos (inclusive os com
+bloqueador, porque a saída acontece antes de o sinal cair) e as 4 saídas de uso indevido, sem nenhum falso.
+
+**11. Score de risco (`score.py`).** 75% comportamento (frenagens e arrancadas por 100 km, % do tempo
 acima do limite) e 25% exposição (% de km à noite, % de km em zonas de risco). Cada indicador vira
-percentil dentro da frota; as taxas passam por encolhimento bayesiano antes. Saída de 0 a 100, faixa
-(baixo/moderado/alto) e confiabilidade pela quilometragem.
+percentil dentro da frota; as taxas passam por encolhimento bayesiano antes. Saída de 0 a 100.
 
-**9. Alertas de segurança (`seguranca.py`).** Para a central de monitoramento:
-movimento com ignição desligada (guincho/prancha); silêncio em movimento (rastreador que estava andando
-e para de transmitir por 200 s: possível bloqueador de sinal); reaparecimento a mais de 1 km de onde
-sumiu. Alertas do mesmo veículo a menos de 30 min viram uma ocorrência só, com prioridade maior de
-madrugada ou com mais de uma evidência.
+**12. Alertas de segurança (`seguranca.py`).** Movimento com ignição desligada (guincho/prancha);
+silêncio em movimento por 200 s (possível bloqueador de sinal); reaparecimento a mais de 1 km de onde
+sumiu. Alertas do mesmo veículo a menos de 30 min viram uma ocorrência só.
 
-**10. Mapas.** Mapa interativo folium (`relatorio/mapa_zonas_risco.html`) com camadas: zonas H3,
-velocidade por via (% acima do limite em H3 res. 10), frenagens, pontos críticos DBSCAN, trajetórias
-dos alertas de roubo, viagens anômalas, saltos descartados e o gabarito. Versões estáticas em
-`relatorio/figuras/` (zonas, velocidade por via, DBSCAN x HDBSCAN, trajetória de guincho e de bloqueador).
+**13. Entrega.** API FastAPI lendo a gold com DuckDB (`/motoristas`, `/zonas-risco` em GeoJSON,
+`/risco-local?lat=&lon=`, `/viagens/anomalas`, `/seguranca/ocorrencias`), consultas SQL, mapa folium com
+camadas (zonas, velocidade por via, cercas, trajetórias de roubo, DBSCAN...), GeoPackage e ClickHouse.
 
-**11. Entrega.** API FastAPI lendo a gold com DuckDB (`/motoristas`, `/zonas-risco` em GeoJSON,
-`/risco-local?lat=&lon=`, `/viagens/anomalas`, `/seguranca/ocorrencias`), consultas SQL em
-`sql/consultas_duckdb.sql` e mapa folium com camadas.
+**14. ClickHouse (`clickhouse/`).** Para o volume real (centenas de milhares de rastreadores, centenas de
+milhões de pontos por dia): tabela `MergeTree` particionada por mês e ordenada por `(veiculo_id, ts)`,
+que é a leitura da central ("a trilha deste veículo agora"); codecs `DoubleDelta`/`Gorilla` para tempo e
+coordenadas; a célula H3 calculada na inserção (`geoToH3`); e uma *materialized view* que mantém o agregado
+diário por hexágono, para o mapa de risco não varrer os pontos brutos. TTL de 5 anos para a retenção.
+O esquema e as consultas (lacunas de sinal com função de janela, km por dia com `geoDistance`) rodam no
+CI com o chdb, o ClickHouse embarcado.
+
+**15. Orquestração.** DAG do Airflow (`orquestracao/dag_telemetria.py`): extrair → ingerir incremental →
+silver/gold → ClickHouse + testes de qualidade, todo dia às 3h, com retries exponenciais e *backfill*
+seguro porque cada etapa é idempotente. O GitHub Actions roda os testes e o pipeline a cada push.
 
 ## Limitações (e o que eu faria com dados reais)
 
-- **Dados simulados.** Ambiente sem acesso ao OpenStreetMap; a malha é uma grade com vias de 40, 60 e
-  90 km/h. O simulador gera o gabarito que permite medir cada etapa. Em produção: map matching com
-  OSRM ou Valhalla sobre o grafo do OSM, com limite real de cada via.
+- **Dados simulados.** A frota roda numa grade com vias de 40, 60 e 90 km/h, porque é ela que dá o
+  gabarito para medir cada etapa. As ruas reais do OSM entram no map matching (etapa 5), com viagens
+  simuladas sobre elas. O grafo do OSM aqui é não direcionado (sem mão de direção).
 - **Frenagem só por GPS a cada 2 s perde ~1/3 dos eventos curtos.** Rastreadores com acelerômetro
   (10–100 Hz) resolvem; o pipeline aceita o evento vindo do dispositivo.
-- **O score precisa ser validado contra sinistros reais** (frequência e severidade), não só contra o
-  gabarito. Próximo passo: GLM Poisson/Tweedie de frequência de sinistro com os indicadores como variáveis.
-- **Alertas de roubo** em dados reais terão mais falso positivo (garagem subterrânea, área de sombra).
-  O ajuste do watchdog e do deslocamento mínimo deve ser feito com o histórico de ocorrências confirmadas.
-- **Escala.** Pandas aqui; para centenas de milhares de veículos transmitindo, o mesmo desenho vai para
-  processamento por partição (data/veículo) em Spark ou Polars, e o armazenamento analítico para
-  ClickHouse ou DuckDB/Parquet particionado. Alertas de segurança iriam para streaming.
+- **O score precisa ser validado contra sinistros reais** (frequência e severidade). Próximo passo:
+  GLM Poisson/Tweedie de frequência de sinistro com os indicadores como variáveis.
+- **Alertas de roubo** em dados reais terão mais falso positivo (garagem subterrânea, área de sombra);
+  os limiares devem ser ajustados com o histórico de ocorrências confirmadas.
+- **Escala.** Pandas aqui; com 230 mil veículos transmitindo, o mesmo desenho vai para processamento por
+  partição (data/veículo) em Spark ou Polars, ClickHouse como armazenamento analítico e alertas em streaming.
+- **O DAG do Airflow e o OSRM não rodam no CI** (precisam de servidor e do grafo do OSM); o cliente OSRM é
+  testado com resposta gravada.
 
 ## Privacidade (LGPD)
 
 - Pseudonimização na entrada; a tabela de-para fica fora do data lake (`data/cofre/`, fora do Git).
 - Minimização: a gold não guarda placa nem nome; mapas públicos só com dados agregados em H3.
 - k-anonimato nas zonas: hexágono só é publicado com pelo menos 3 veículos distintos.
-- Localização de paradas recorrentes pode revelar endereço residencial: não sai da camada restrita.
-- Finalidade e retenção devem ser definidas com o jurídico (ex.: pontos brutos por N meses, agregados por mais tempo).
+- Localização de paradas recorrentes (e as cercas de base) pode revelar endereço: fica na camada restrita.
+- Retenção definida no banco (TTL no ClickHouse); prazos finais a combinar com o jurídico.
 
 ## Estrutura
 
 ```
-telemetria/      simulador, ingestao, limpeza, viagens, eventos, zonas, agrupamentos,
-                 anomalias, score, seguranca, avaliacao, mapas, api, pipeline, config
+telemetria/      simulador, fonte_api, extracao, ingestao, limpeza, kalman, viagens, malha, eventos,
+                 zonas, grades, agrupamentos, anomalias, cercas, score, seguranca, osm, osrm,
+                 clickhouse_carga, avaliacao, mapas, api, pipeline, config
+clickhouse/      esquema (MergeTree, materialized view) e consultas
 sql/             consultas DuckDB
-tests/           19 testes (unidade + ponta a ponta + API)
+orquestracao/    DAG do Airflow
+tests/           28 testes (unidade, ponta a ponta, API, extração, incremental, ClickHouse, OSRM)
+data/osm/        vias do Ipiranga (OpenStreetMap via Overture, ODbL)
+data/gold/       tabelas finais (Parquet) e camadas geográficas (GeoPackage, GeoJSON)
 relatorio/       mapa, figuras e métricas geradas
-data/gold/       tabelas finais (Parquet)
 ```
 
 Todos os limiares de negócio ficam em `telemetria/config.py`, num lugar só, para serem discutidos e versionados.
+
+Dados de vias © colaboradores do OpenStreetMap, licença ODbL, distribuídos pela Overture Maps Foundation.

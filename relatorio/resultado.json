@@ -1,24 +1,57 @@
 {
+  "extracao": {
+    "dias_baixados": [
+      "2026-11-03",
+      "2026-11-04",
+      "2026-11-05",
+      "2026-11-06",
+      "2026-11-07",
+      "2026-11-08",
+      "2026-11-09",
+      "2026-11-10",
+      "2026-11-11",
+      "2026-11-12",
+      "2026-11-13",
+      "2026-11-14"
+    ],
+    "linhas": 308957,
+    "retries": 7,
+    "watermark": "2026-11-13"
+  },
   "ingestao": {
     "arquivos": 12,
     "linhas_bronze": 308957,
     "linhas_quarentena": 0,
-    "veiculos": 15
+    "veiculos": 15,
+    "modo": "completo",
+    "particoes_regravadas": [
+      "2026-11-03",
+      "2026-11-04",
+      "2026-11-05",
+      "2026-11-06",
+      "2026-11-07",
+      "2026-11-09",
+      "2026-11-10",
+      "2026-11-11",
+      "2026-11-12",
+      "2026-11-13",
+      "2026-11-14"
+    ]
   },
   "qualidade": [
     {
       "regra": "mantido",
-      "pontos": 305039,
-      "pct": 98.525
+      "pontos": 304398,
+      "pct": 98.524
     },
     {
       "regra": "duplicado",
-      "pontos": 3063,
-      "pct": 0.989
+      "pontos": 3059,
+      "pct": 0.99
     },
     {
       "regra": "hdop_alto",
-      "pontos": 858,
+      "pontos": 855,
       "pct": 0.277
     },
     {
@@ -35,55 +68,198 @@
   "pontos_criticos": {
     "dbscan": {
       "pontos_criticos": 7,
-      "pct_eventos_em_cluster": 17.0,
+      "pct_eventos_em_cluster": 17.3,
       "pct_concorda_com_h3_alto": 71.4
     },
     "hdbscan": {
       "pontos_criticos": 22,
-      "pct_eventos_em_cluster": 67.1,
+      "pct_eventos_em_cluster": 66.8,
       "pct_concorda_com_h3_alto": 31.8
     }
   },
   "gold": {
-    "viagens": 786,
-    "paradas": 871,
-    "eventos": 3486,
-    "hexagonos": 837,
+    "viagens": 784,
+    "paradas": 910,
+    "eventos": 3463,
+    "hexagonos": 841,
     "motoristas": 15,
     "alertas_seguranca": 30,
-    "ocorrencias_seguranca": 10
+    "ocorrencias_seguranca": 10,
+    "cercas": 15,
+    "alertas_cerca": 10
+  },
+  "extras": {
+    "geopackage": "data/gold/geo/telemetria.gpkg",
+    "grades": [
+      {
+        "grade": "h3",
+        "resolucao": 9,
+        "celulas_com_freada": 91,
+        "area_media_km2": 0.1063,
+        "variacao_area_pct": 0.04,
+        "vizinhos": 6,
+        "distancia_aos_vizinhos": "iguais",
+        "freadas_na_celula_top": 14,
+        "hotspots_no_top10": 4
+      },
+      {
+        "grade": "s2",
+        "resolucao": 15,
+        "celulas_com_freada": 100,
+        "area_media_km2": 0.0651,
+        "variacao_area_pct": 0.08,
+        "vizinhos": 8,
+        "distancia_aos_vizinhos": "lado ≠ diagonal",
+        "freadas_na_celula_top": 15,
+        "hotspots_no_top10": 4
+      },
+      {
+        "grade": "geohash",
+        "resolucao": 6,
+        "celulas_com_freada": 61,
+        "area_media_km2": 0.6839,
+        "variacao_area_pct": 0.02,
+        "vizinhos": 8,
+        "distancia_aos_vizinhos": "lado ≠ diagonal",
+        "freadas_na_celula_top": 24,
+        "hotspots_no_top10": 2
+      },
+      {
+        "grade": "h3",
+        "resolucao": 10,
+        "celulas_com_freada": 120,
+        "area_media_km2": 0.0152,
+        "variacao_area_pct": 0.04,
+        "vizinhos": 6,
+        "distancia_aos_vizinhos": "iguais",
+        "freadas_na_celula_top": 6,
+        "hotspots_no_top10": 4
+      },
+      {
+        "grade": "s2",
+        "resolucao": 16,
+        "celulas_com_freada": 116,
+        "area_media_km2": 0.0163,
+        "variacao_area_pct": 0.08,
+        "vizinhos": 8,
+        "distancia_aos_vizinhos": "lado ≠ diagonal",
+        "freadas_na_celula_top": 7,
+        "hotspots_no_top10": 4
+      },
+      {
+        "grade": "geohash",
+        "resolucao": 7,
+        "celulas_com_freada": 108,
+        "area_media_km2": 0.0214,
+        "variacao_area_pct": 0.02,
+        "vizinhos": 8,
+        "distancia_aos_vizinhos": "lado ≠ diagonal",
+        "freadas_na_celula_top": 8,
+        "hotspots_no_top10": 4
+      }
+    ],
+    "clickhouse": {
+      "linhas": [
+        {
+          "tabela": "pontos",
+          "linhas": 304398
+        },
+        {
+          "tabela": "eventos",
+          "linhas": 3463
+        },
+        {
+          "tabela": "h3_diario",
+          "linhas": 4501
+        }
+      ],
+      "top_hexagonos_freada": [
+        {
+          "h3": "89c44917407ffff",
+          "freadas": 18,
+          "veiculos": 9
+        },
+        {
+          "h3": "89c44912937ffff",
+          "freadas": 15,
+          "veiculos": 8
+        },
+        {
+          "h3": "89c4498da07ffff",
+          "freadas": 14,
+          "veiculos": 6
+        }
+      ]
+    },
+    "osm_map_matching": {
+      "trechos_de_via": 14104,
+      "cruzamentos_no_grafo": 11113,
+      "pct_limite_do_osm": 20.1,
+      "ruido": {
+        "sigma_5m": {
+          "pontos": 6336,
+          "via_mais_proxima": {
+            "pct_trecho_certo": 83.8,
+            "pct_na_via_certa_2m": 88.6,
+            "pct_via_osm_certa": 88.4,
+            "pct_limite_certo": 93.0
+          },
+          "hmm_viterbi": {
+            "pct_trecho_certo": 89.5,
+            "pct_na_via_certa_2m": 93.8,
+            "pct_via_osm_certa": 95.3,
+            "pct_limite_certo": 97.7
+          }
+        },
+        "sigma_15m": {
+          "pontos": 6336,
+          "via_mais_proxima": {
+            "pct_trecho_certo": 57.8,
+            "pct_na_via_certa_2m": 60.8,
+            "pct_via_osm_certa": 65.3,
+            "pct_limite_certo": 80.0
+          },
+          "hmm_viterbi": {
+            "pct_trecho_certo": 63.7,
+            "pct_na_via_certa_2m": 66.9,
+            "pct_via_osm_certa": 76.8,
+            "pct_limite_certo": 87.7
+          }
+        }
+      }
+    }
   },
   "validacao": {
     "saltos_gps": {
-      "precisao": 0.997,
+      "precisao": 0.999,
       "recall": 0.978,
       "reais": 1225,
-      "detectados": 1202
+      "detectados": 1199
     },
     "viagens": {
       "reais": 788,
-      "detectadas": 786,
-      "precisao": 0.99,
+      "detectadas": 784,
+      "precisao": 0.992,
       "recall": 0.987
     },
     "freada_brusca": {
       "reais": 262,
-      "detectados": 175,
-      "precisao": 0.96,
+      "detectados": 168,
+      "precisao": 1.0,
       "recall": 0.641
     },
     "arrancada_brusca": {
       "reais": 500,
       "detectados": 420,
-      "precisao": 0.988,
-      "recall": 0.83
+      "precisao": 0.993,
+      "recall": 0.834
     },
     "hotspots": {
       "posicao_no_ranking": [
         2,
-        3,
+        1,
         4,
-        1
+        3
       ],
       "hexagonos_publicaveis": 381,
       "no_top_10": 4
@@ -100,17 +276,17 @@
     },
     "hotspots_hdbscan": {
       "posicao_por_n_eventos": [
-        3,
-        15,
+        2,
+        14,
         8,
-        2
+        3
       ],
       "pontos_criticos": 22,
       "recuperados": 4
     },
     "score": {
-      "spearman_score_total": 0.954,
-      "spearman_comportamento": 0.944
+      "spearman_score_total": 0.907,
+      "spearman_comportamento": 0.904
     },
     "uso_indevido": {
       "viagens_reais": 8,
@@ -118,9 +294,9 @@
       "sinalizadas_como_anomalas": 4,
       "total_sinalizadas": 16,
       "posicoes_no_ranking": [
-        3,
-        5,
-        7,
+        1,
+        4,
+        6,
         12,
         17,
         18,
@@ -186,6 +362,45 @@
       "reais": 6,
       "ocorrencias_geradas": 10,
       "ocorrencias_falsas": 4
+    },
+    "posicao_e_vias": {
+      "suavizacao_gps": {
+        "bruto": {
+          "rmse_m": 5.22,
+          "p95_m": 9.3
+        },
+        "mediana_movel": {
+          "rmse_m": 3.87,
+          "p95_m": 7.51
+        },
+        "kalman_so_ida": {
+          "rmse_m": 4.37,
+          "p95_m": 7.09
+        },
+        "kalman_rts": {
+          "rmse_m": 2.74,
+          "p95_m": 3.98
+        }
+      },
+      "map_matching_pct_limite_certo": {
+        "via_mais_proxima": 99.51,
+        "mais_proxima_com_rumo": 100.0,
+        "hmm_viterbi": 99.94,
+        "hmm_viterbi_com_rumo": 100.0
+      },
+      "pontos_avaliados": 188814
+    },
+    "cercas": {
+      "roubos": {
+        "casos": 6,
+        "detectados": 6
+      },
+      "uso_indevido": {
+        "casos": 4,
+        "detectados": 4
+      },
+      "alertas": 10,
+      "falsos": 0
     }
   }
 }

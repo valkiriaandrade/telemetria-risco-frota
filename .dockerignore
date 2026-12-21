@@ -1,4 +1,5 @@
-data/
+data/*
+!data/osm/
 relatorio/
 .venv/
 __pycache__/

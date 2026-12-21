@@ -7,6 +7,8 @@ Linhas que quebram o contrato vão para quarentena em vez de derrubar o pipeline
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 from pathlib import Path
 
@@ -58,13 +60,48 @@ def validar_contrato(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     return df[motivo == ""], quarentena
 
 
-def ingerir(pasta_raw: Path = RAW, pasta_bronze: Path = BRONZE) -> dict:
+def _hash(arq: Path) -> str:
+    h = hashlib.sha256()
+    with open(arq, "rb") as f:
+        for bloco in iter(lambda: f.read(1 << 20), b""):
+            h.update(bloco)
+    return h.hexdigest()
+
+
+def _ler_estado(caminho: Path) -> dict:
+    return json.loads(caminho.read_text(encoding="utf-8")) if caminho.exists() else {"arquivos": {}}
+
+
+def ingerir(pasta_raw: Path = RAW, pasta_bronze: Path = BRONZE, incremental: bool = False) -> dict:
+    """
+    raw -> bronze. Com incremental=True, só processa arquivos novos ou alterados (hash SHA-256
+    guardado em data/estado/ingestao.json) e regrava apenas as partições (datas locais) afetadas.
+    Como cada arquivo é um dia UTC e a partição é o dia local (UTC-3), uma partição local D
+    recebe linhas dos arquivos D e D+1: os dois são relidos para a partição sair completa.
+    Rodar duas vezes seguidas não muda nada (idempotente).
+    """
     arquivos = sorted(pasta_raw.glob("telemetria_*.csv.gz"))
     if not arquivos:
         raise FileNotFoundError(f"Nenhum arquivo bruto em {pasta_raw}")
+    arq_estado = pasta_bronze.parent / "estado" / "ingestao.json"
+    estado = _ler_estado(arq_estado) if incremental else {"arquivos": {}}
+    hashes = {a.name: _hash(a) for a in arquivos}
+    novos = [a for a in arquivos if estado["arquivos"].get(a.name) != hashes[a.name]]
+    if incremental and not novos:
+        log.info("Ingestão incremental: nada novo em %s", pasta_raw)
+        return {"arquivos": 0, "linhas_bronze": 0, "linhas_quarentena": 0, "veiculos": 0,
+                "modo": "incremental", "particoes_regravadas": []}
+    if incremental:
+        dia = lambda a: pd.Timestamp(a.name[11:21])                                 # noqa: E731
+        datas_locais = {dia(a) - pd.Timedelta(days=k) for a in novos for k in (0, 1)}
+        processar = [a for a in arquivos if any(dia(a) - d in (pd.Timedelta(0), pd.Timedelta(days=1))
+                                                for d in datas_locais)]
+    else:
+        processar = arquivos
+
     partes, quarentenas, de_para = [], [], {}
     agora = pd.Timestamp.now(tz="UTC")
-    for arq in arquivos:
+    for arq in processar:
         bruto = pd.read_csv(arq, dtype={"placa": "string", "motorista_id": "string", "ts": "string"})
         ok, q = validar_contrato(bruto)
         quarentenas.append(q.assign(arquivo_origem=arq.name))
@@ -84,6 +121,8 @@ def ingerir(pasta_raw: Path = RAW, pasta_bronze: Path = BRONZE) -> dict:
     bronze["satelites"] = bronze["satelites"].astype("int16")
     bronze["ignicao"] = bronze["ignicao"].astype("int8")
     bronze["data"] = bronze["ts"].dt.tz_convert(FUSO_LOCAL).dt.date.astype(str)
+    if incremental:
+        bronze = bronze[pd.to_datetime(bronze["data"]).isin(datas_locais)]
     pasta_bronze.mkdir(parents=True, exist_ok=True)
     destino = pasta_bronze / "telemetria"
     bronze.to_parquet(destino, partition_cols=["data"], index=False,
@@ -97,13 +136,22 @@ def ingerir(pasta_raw: Path = RAW, pasta_bronze: Path = BRONZE) -> dict:
     # Cofre: de-para fora do lake (em produção: cofre de segredos / tabela com acesso restrito)
     cofre = pasta_bronze.parent / "cofre"
     cofre.mkdir(exist_ok=True)
-    pd.DataFrame([(k[0], k[1], v) for k, v in de_para.items()],
-                 columns=["tipo", "original", "pseudonimo"]).to_csv(cofre / "de_para.csv", index=False)
+    dp = pd.DataFrame([(k[0], k[1], v) for k, v in de_para.items()], columns=["tipo", "original", "pseudonimo"])
+    if incremental and (cofre / "de_para.csv").exists():
+        dp = pd.concat([pd.read_csv(cofre / "de_para.csv"), dp]).drop_duplicates(["tipo", "original"])
+    dp.to_csv(cofre / "de_para.csv", index=False)
 
-    resumo = {"arquivos": len(arquivos), "linhas_bronze": int(len(bronze)),
+    estado["arquivos"].update({a.name: hashes[a.name] for a in processar})
+    estado["atualizado_em"] = agora.isoformat()
+    arq_estado.parent.mkdir(parents=True, exist_ok=True)
+    arq_estado.write_text(json.dumps(estado, indent=2), encoding="utf-8")
+
+    resumo = {"arquivos": len(processar), "linhas_bronze": int(len(bronze)),
               "linhas_quarentena": int(len(q)),
-              "veiculos": int(bronze["veiculo_id"].nunique())}
-    log.info("Ingestão: %s", resumo)
+              "veiculos": int(bronze["veiculo_id"].nunique()),
+              "modo": "incremental" if incremental else "completo",
+              "particoes_regravadas": sorted(bronze["data"].unique().tolist())}
+    log.info("Ingestão: %s", {k: v for k, v in resumo.items() if k != "particoes_regravadas"})
     return resumo
 
 

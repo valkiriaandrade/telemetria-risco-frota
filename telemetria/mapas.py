@@ -18,7 +18,7 @@ FIG = RELATORIO / "figuras"
 
 
 def mapa_zonas(p, ev, zonas, anom, descartados, gab=None, destino=None, alertas=None, ev_db=None,
-               pontos=None):
+               pontos=None, cercas=None, alertas_cerca=None):
     destino = destino or RELATORIO / "mapa_zonas_risco.html"
     centro = [p["lat_suave"].mean(), p["lon_suave"].mean()]
     m = folium.Map(location=centro, zoom_start=13, tiles="cartodbpositron")
@@ -107,6 +107,18 @@ def mapa_zonas(p, ev, zonas, anom, descartados, gab=None, destino=None, alertas=
         for _, h in gab["hotspots"].iterrows():
             folium.Circle([h["lat"], h["lon"]], radius=250, color="#000", weight=2, fill=False).add_to(gb)
         gb.add_to(m)
+    if cercas is not None and len(cercas):
+        cf = folium.FeatureGroup(name="Cercas eletrônicas das bases (GeoPandas)", show=True)
+        folium.GeoJson(cercas.to_crs("EPSG:4326")[["veiculo_id", "horas_paradas", "geometry"]].to_json(),
+                       style_function=lambda _: {"color": "#6c3483", "weight": 2, "fillOpacity": 0.08},
+                       tooltip=folium.GeoJsonTooltip(["veiculo_id", "horas_paradas"],
+                                                     aliases=["veículo", "horas paradas"])).add_to(cf)
+        if alertas_cerca is not None:
+            for _, a in alertas_cerca.iterrows():
+                folium.Marker([a["lat"], a["lon"]], icon=folium.Icon(color="purple", icon="log-out"),
+                              tooltip=f"Saída da base de madrugada: {a['veiculo_id']} "
+                                      f"{a['ts_alerta'].tz_convert('America/Sao_Paulo'):%d/%m %H:%M}").add_to(cf)
+        cf.add_to(m)
     folium.LayerControl(collapsed=False).add_to(m)
     m.save(destino)
     return destino
@@ -137,7 +149,7 @@ def fig_limpeza(silver_pts, descartados, destino):
     ax[0].set_title("Bruto: um ponto 'teletransportado'")
     ax[0].legend(loc="best", fontsize=8)
     ax[1].plot(x, y, "o", color="#bdc3c7", ms=4, label="válido (bruto)")
-    ax[1].plot(xs, ys, "-", color="#2471a3", lw=2, label="suavizado (mediana)")
+    ax[1].plot(xs, ys, "-", color="#2471a3", lw=2, label="suavizado (Kalman + RTS)")
     ax[1].set_aspect("equal", adjustable="datalim")
     ax[1].set_title("Depois: trajeto limpo (zoom, em metros)")
     ax[1].legend(loc="best", fontsize=8)
@@ -378,10 +390,65 @@ def fig_trajetoria_roubo(pontos, alertas, destino):
     fig.tight_layout(); fig.savefig(destino, dpi=150); plt.close(fig)
 
 
+def fig_kalman(pontos, gab, destino, val=None):
+    """Zoom numa curva: verdade x GPS bruto x mediana móvel x Kalman + RTS."""
+    from .geo import latlon_para_metros
+    g = gab["posicoes"].copy()
+    g["veiculo_id"] = g["placa"].map(lambda x: pseudonimizar(x, "V"))
+    g["ts"] = pd.to_datetime(g["ts"], utc=True)
+    m = pontos.merge(g.drop(columns="placa"), on=["veiculo_id", "ts"]).sort_values(["veiculo_id", "t"])
+    m = m[m["viagem_id"].notna()]
+    # procura uma curva de 90° feita em velocidade (rumo muda > 60° em ~20 s, sem parar)
+    alvo = None
+    for vid, w in m.groupby("viagem_id"):
+        d = w["direcao"].to_numpy()
+        v = w["v_ms"].to_numpy()
+        for i in range(10, len(w) - 10, 5):
+            mud = abs(((d[i + 8] - d[i - 8]) + 180) % 360 - 180)
+            if mud > 60 and v[i - 6:i + 6].min() > 3 and v[i - 6:i + 6].max() < 14:
+                alvo = w.iloc[max(i - 12, 0):i + 12]
+                break
+        if alvo is not None:
+            break
+    if alvo is None:
+        return
+    lat0, lon0 = alvo["lat_verd"].iloc[0], alvo["lon_verd"].iloc[0]
+    fig, ax = plt.subplots(figsize=(7.5, 6.5))
+    xv, yv = latlon_para_metros(alvo["lat_verd"], alvo["lon_verd"], lat0, lon0)
+    ax.plot(xv, yv, "-", color="#111111", lw=6, alpha=0.18, label="trajeto verdadeiro")
+    estilos = [("lat", "lon", "o", "#999999", "GPS bruto"),
+               ("lat_mediana", "lon_mediana", "s-", "#e67e22", "mediana móvel"),
+               ("lat_suave", "lon_suave", "^-", "#2471a3", "Kalman + RTS")]
+    for a, b, mk, cor, nome in estilos:
+        x, y = latlon_para_metros(alvo[a], alvo[b], lat0, lon0)
+        if val:
+            chave = {"GPS bruto": "bruto", "mediana móvel": "mediana_movel", "Kalman + RTS": "kalman_rts"}[nome]
+            nome = f"{nome} (erro médio {val[chave]['rmse_m']:.1f} m na frota)"
+        ax.plot(x, y, mk, color=cor, ms=5, lw=1.2, label=nome)
+    vx, vy = np.diff(xv), np.diff(yv)                     # o canto = maior mudança de direção
+    ang = np.abs(np.arctan2(vx[1:] * vy[:-1] - vy[1:] * vx[:-1], vx[1:] * vx[:-1] + vy[1:] * vy[:-1]))
+    k = int(np.argmax(ang)) + 1
+    cx, cy = xv[k], yv[k]                                 # zoom de 80 m em volta da curva
+    ax.set_xlim(cx - 40, cx + 40); ax.set_ylim(cy - 40, cy + 40)
+    ax.set_aspect("equal")
+    ax.set_xlabel("leste (m)"); ax.set_ylabel("norte (m)")
+    ax.set_title("Suavização do GPS numa curva: mediana x filtro de Kalman")
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.legend(loc="best", fontsize=8.5)
+    fig.tight_layout(); fig.savefig(destino, dpi=150); plt.close(fig)
+
+
 def gerar_tudo(p, ev, zonas, score, anom, descartados, gab=None, alertas=None, pontos=None,
-               ev_db=None, ev_hdb=None, kdist=None):
+               ev_db=None, ev_hdb=None, kdist=None, cercas=None, alertas_cerca=None, osm_pts=None,
+               val_suavizacao=None):
     FIG.mkdir(parents=True, exist_ok=True)
-    mapa_zonas(p, ev, zonas, anom, descartados, gab, alertas=alertas, ev_db=ev_db, pontos=pontos)
+    mapa_zonas(p, ev, zonas, anom, descartados, gab, alertas=alertas, ev_db=ev_db, pontos=pontos,
+               cercas=cercas, alertas_cerca=alertas_cerca)
+    if osm_pts is not None:
+        from . import osm
+        osm.figura_map_matching(osm.carregar_vias(), pd.read_parquet(osm_pts), FIG / "09_map_matching_osm.png")
+    if gab is not None and "posicoes" in gab and pontos is not None:
+        fig_kalman(pontos, gab, FIG / "10_kalman_curva.png", val_suavizacao)
     fig_mapa_h3(p, zonas, alertas, gab, FIG / "00_mapa_zonas_h3.png")
     fig_velocidade(p, FIG / "07_velocidade_por_via.png")
     if pontos is not None:

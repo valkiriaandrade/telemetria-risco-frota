@@ -6,7 +6,8 @@ Eventos de condução e métricas por viagem.
   Observação honesta: rastreadores comerciais medem isso no acelerômetro a 10-100 Hz;
   com GPS a 2 s, eventos muito curtos escapam (o recall medido no gabarito mostra isso).
 * Excesso de velocidade: velocidade > limite da via + 10% por pelo menos 6 s.
-  O limite vem do map matching (via mais próxima, desempatada pelo rumo).
+  O limite vem do map matching por HMM + Viterbi (malha.map_matching_hmm), que escolhe a
+  sequência de vias mais provável para a viagem inteira usando distância e rumo.
 * Condução noturna: km rodados entre 22h e 5h (hora local).
 """
 from __future__ import annotations
@@ -51,7 +52,8 @@ def detectar_eventos(pontos: pd.DataFrame, malha: Malha | None = None):
     p["acel_ms2"] = acel
     v_ref = np.maximum(v, np.concatenate([[0], v[:-1]])) * 3.6
 
-    limite, classe, dist_via = malha.map_matching(p["lat_suave"], p["lon_suave"], p["direcao"])
+    limite, classe, dist_via = malha.map_matching_hmm(p["lat_suave"], p["lon_suave"], p["viagem_id"],
+                                                       p["direcao"], p["velocidade_kmh"])
     p["limite_kmh"], p["classe_via"], p["dist_via_m"] = limite, classe, dist_via
     p["em_excesso"] = p["velocidade_kmh"] > p["limite_kmh"] * (1 + L.excesso_tolerancia)
     hora = p["ts"].dt.tz_convert(FUSO_LOCAL).dt.hour

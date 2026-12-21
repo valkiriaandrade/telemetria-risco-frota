@@ -1,0 +1,25 @@
+name: testes
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Testes (unitários + pipeline pequeno + ClickHouse via chdb + API)
+        run: python -m pytest -q
+      - name: Pipeline completo com validação contra o gabarito
+        run: python -m telemetria.pipeline --sem-mapas --sem-osm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: resultado
+          path: relatorio/resultado.json
