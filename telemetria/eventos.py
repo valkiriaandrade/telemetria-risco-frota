@@ -3,8 +3,11 @@ Eventos de condução e métricas por viagem.
 
 * Frenagem/arrancada brusca: derivada da velocidade do GPS entre pontos consecutivos
   (a cada ~2 s). Limiar de -3,5 m/s² e +3,2 m/s², acima de 20 km/h.
+  Uma frenagem de ~2 s que começa no instante de uma amostra cai metade em cada intervalo
+  de 2 s, e nenhum dos dois passa de -3,5. Por isso também conta como freada a média de
+  dois intervalos seguidos <= -2,4 m/s², com cada um <= -1,8 m/s².
   Observação honesta: rastreadores comerciais medem isso no acelerômetro a 10-100 Hz;
-  com GPS a 2 s, eventos muito curtos escapam (o recall medido no gabarito mostra isso).
+  com GPS a 2 s, eventos muito curtos ainda escapam (o recall medido no gabarito mostra isso).
 * Excesso de velocidade: velocidade > limite da via + 10% por pelo menos 6 s.
   O limite vem do map matching por HMM + Viterbi (malha.map_matching_hmm), que escolhe a
   sequência de vias mais provável para a viagem inteira usando distância e rumo.
@@ -60,8 +63,12 @@ def detectar_eventos(pontos: pd.DataFrame, malha: Malha | None = None):
     p["noturno"] = (hora >= L.noite_ini_h) | (hora < L.noite_fim_h)
 
     eventos = []
-    freada = np.nan_to_num(acel, nan=0) <= L.freada_brusca_ms2
-    arranc = np.nan_to_num(acel, nan=0) >= L.arrancada_brusca_ms2
+    a0 = np.nan_to_num(acel, nan=0)
+    a_prox = np.concatenate([a0[1:], [0.0]])      # intervalo seguinte (NaN/0 se trocou de viagem)
+    freada_partida = ((a0 + a_prox) / 2 <= L.freada_brusca_4s_ms2) & \
+                     (a0 <= L.freada_brusca_parcial_ms2) & (a_prox <= L.freada_brusca_parcial_ms2)
+    freada = (a0 <= L.freada_brusca_ms2) | freada_partida
+    arranc = a0 >= L.arrancada_brusca_ms2
     rapido = v_ref >= L.vel_min_evento_kmh
     for tipo, flag in [("freada_brusca", freada & rapido), ("arrancada_brusca", arranc & rapido)]:
         for a, b in _episodios(flag, t, vid, 0):

@@ -1,21 +1,10 @@
 {
   "extracao": {
     "dias_baixados": [
-      "2026-11-03",
-      "2026-11-04",
-      "2026-11-05",
-      "2026-11-06",
-      "2026-11-07",
-      "2026-11-08",
-      "2026-11-09",
-      "2026-11-10",
-      "2026-11-11",
-      "2026-11-12",
-      "2026-11-13",
       "2026-11-14"
     ],
-    "linhas": 308957,
-    "retries": 7,
+    "linhas": 1981,
+    "retries": 0,
     "watermark": "2026-11-13"
   },
   "ingestao": {
@@ -68,19 +57,19 @@
   "pontos_criticos": {
     "dbscan": {
       "pontos_criticos": 7,
-      "pct_eventos_em_cluster": 17.3,
+      "pct_eventos_em_cluster": 18.2,
       "pct_concorda_com_h3_alto": 71.4
     },
     "hdbscan": {
-      "pontos_criticos": 22,
-      "pct_eventos_em_cluster": 66.8,
-      "pct_concorda_com_h3_alto": 31.8
+      "pontos_criticos": 29,
+      "pct_eventos_em_cluster": 63.8,
+      "pct_concorda_com_h3_alto": 37.9
     }
   },
   "gold": {
     "viagens": 784,
     "paradas": 910,
-    "eventos": 3463,
+    "eventos": 3497,
     "hexagonos": 841,
     "motoristas": 15,
     "alertas_seguranca": 30,
@@ -94,18 +83,18 @@
       {
         "grade": "h3",
         "resolucao": 9,
-        "celulas_com_freada": 91,
+        "celulas_com_freada": 108,
         "area_media_km2": 0.1063,
         "variacao_area_pct": 0.04,
         "vizinhos": 6,
         "distancia_aos_vizinhos": "iguais",
-        "freadas_na_celula_top": 14,
+        "freadas_na_celula_top": 18,
         "hotspots_no_top10": 4
       },
       {
         "grade": "s2",
         "resolucao": 15,
-        "celulas_com_freada": 100,
+        "celulas_com_freada": 119,
         "area_media_km2": 0.0651,
         "variacao_area_pct": 0.08,
         "vizinhos": 8,
@@ -116,18 +105,18 @@
       {
         "grade": "geohash",
         "resolucao": 6,
-        "celulas_com_freada": 61,
+        "celulas_com_freada": 71,
         "area_media_km2": 0.6839,
         "variacao_area_pct": 0.02,
         "vizinhos": 8,
         "distancia_aos_vizinhos": "lado ≠ diagonal",
-        "freadas_na_celula_top": 24,
+        "freadas_na_celula_top": 33,
         "hotspots_no_top10": 2
       },
       {
         "grade": "h3",
         "resolucao": 10,
-        "celulas_com_freada": 120,
+        "celulas_com_freada": 145,
         "area_media_km2": 0.0152,
         "variacao_area_pct": 0.04,
         "vizinhos": 6,
@@ -138,7 +127,7 @@
       {
         "grade": "s2",
         "resolucao": 16,
-        "celulas_com_freada": 116,
+        "celulas_com_freada": 140,
         "area_media_km2": 0.0163,
         "variacao_area_pct": 0.08,
         "vizinhos": 8,
@@ -149,44 +138,44 @@
       {
         "grade": "geohash",
         "resolucao": 7,
-        "celulas_com_freada": 108,
+        "celulas_com_freada": 131,
         "area_media_km2": 0.0214,
         "variacao_area_pct": 0.02,
         "vizinhos": 8,
         "distancia_aos_vizinhos": "lado ≠ diagonal",
-        "freadas_na_celula_top": 8,
+        "freadas_na_celula_top": 11,
         "hotspots_no_top10": 4
       }
     ],
     "clickhouse": {
       "linhas": [
         {
-          "tabela": "pontos",
-          "linhas": 304398
-        },
-        {
           "tabela": "eventos",
-          "linhas": 3463
+          "linhas": 3497
         },
         {
           "tabela": "h3_diario",
           "linhas": 4501
+        },
+        {
+          "tabela": "pontos",
+          "linhas": 304398
         }
       ],
       "top_hexagonos_freada": [
         {
+          "h3": "89c44912937ffff",
+          "freadas": 22,
+          "veiculos": 11
+        },
+        {
           "h3": "89c44917407ffff",
-          "freadas": 18,
+          "freadas": 19,
           "veiculos": 9
         },
         {
-          "h3": "89c44912937ffff",
-          "freadas": 15,
-          "veiculos": 8
-        },
-        {
           "h3": "89c4498da07ffff",
-          "freadas": 14,
+          "freadas": 15,
           "veiculos": 6
         }
       ]
@@ -244,9 +233,9 @@
     },
     "freada_brusca": {
       "reais": 262,
-      "detectados": 168,
+      "detectados": 202,
       "precisao": 1.0,
-      "recall": 0.641
+      "recall": 0.771
     },
     "arrancada_brusca": {
       "reais": 500,
@@ -256,9 +245,9 @@
     },
     "hotspots": {
       "posicao_no_ranking": [
-        2,
         1,
-        4,
+        2,
+        5,
         3
       ],
       "hexagonos_publicaveis": 381,
@@ -276,32 +265,32 @@
     },
     "hotspots_hdbscan": {
       "posicao_por_n_eventos": [
-        2,
+        1,
         14,
-        8,
-        3
+        9,
+        2
       ],
-      "pontos_criticos": 22,
+      "pontos_criticos": 29,
       "recuperados": 4
     },
     "score": {
-      "spearman_score_total": 0.907,
+      "spearman_score_total": 0.921,
       "spearman_comportamento": 0.904
     },
     "uso_indevido": {
       "viagens_reais": 8,
       "encontradas_no_segmento": 8,
-      "sinalizadas_como_anomalas": 4,
+      "sinalizadas_como_anomalas": 5,
       "total_sinalizadas": 16,
       "posicoes_no_ranking": [
         1,
         4,
-        6,
-        12,
+        5,
+        11,
+        16,
         17,
         18,
-        19,
-        38
+        31
       ]
     },
     "roubos": {
