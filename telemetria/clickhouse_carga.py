@@ -47,9 +47,9 @@ def rodar_chdb(pasta_sessao: str | None = None, silver: Path = SILVER, gold: Pat
         s.query("TRUNCATE TABLE IF EXISTS telemetria.h3_diario")
         s.query("TRUNCATE TABLE IF EXISTS telemetria.eventos")
         s.query(f"INSERT INTO telemetria.pontos SELECT {COLS_PONTOS} "
-                f"FROM file('{(silver / 'pontos.parquet').resolve()}', Parquet)")
+                f"FROM file('{(silver / 'pontos.parquet').resolve().as_posix()}', Parquet)")
         s.query(f"INSERT INTO telemetria.eventos SELECT {COLS_EVENTOS} "
-                f"FROM file('{(gold / 'eventos.parquet').resolve()}', Parquet)")
+                f"FROM file('{(gold / 'eventos.parquet').resolve().as_posix()}', Parquet)")
         out = {}
         for nome, sql in consultas_nomeadas().items():
             out[nome] = s.query(sql, "DataFrame")

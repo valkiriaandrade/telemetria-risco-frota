@@ -1,5 +1,6 @@
 """Teste de ponta a ponta: roda o pipeline pequeno numa pasta temporária e consulta a API."""
 import importlib
+import importlib.util
 
 import pytest
 from fastapi.testclient import TestClient
@@ -67,7 +68,8 @@ def test_pipeline_extras(pipeline_pequeno):
     assert (cfg.GOLD / "geo" / "telemetria.gpkg").exists()
     assert (cfg.GOLD / "alertas_cerca.parquet").exists()
     assert res["gold"]["cercas"] == 6
-    linhas = {r["tabela"]: r["linhas"] for r in res["extras"]["clickhouse"]["linhas"]}
-    assert linhas["eventos"] == res["gold"]["eventos"] and linhas["h3_diario"] > 0
+    if importlib.util.find_spec("chdb") is not None:          # chdb não existe no Windows
+        linhas = {r["tabela"]: r["linhas"] for r in res["extras"]["clickhouse"]["linhas"]}
+        assert linhas["eventos"] == res["gold"]["eventos"] and linhas["h3_diario"] > 0
     assert res["validacao"]["posicao_e_vias"]["suavizacao_gps"]["kalman_rts"]["rmse_m"] < \
         res["validacao"]["posicao_e_vias"]["suavizacao_gps"]["bruto"]["rmse_m"]
