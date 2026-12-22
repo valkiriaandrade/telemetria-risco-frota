@@ -12,8 +12,10 @@ sinistros vêm de um processo conhecido (BETA_FREQ, BETA_SEV), com ruído de med
 telemetria mede e o comportamento verdadeiro. Como a verdade é conhecida, dá para responder:
   * o GLM recupera os efeitos (razões de taxa) de cada indicador?
   * o score heurístico ordena bem quem sinistra mais por km? E o GLM, ordena melhor?
-Isso valida o método, não os números: com sinistros reais basta trocar carteira_sintetica() pela tabela
-de apólices x sinistros (uma linha por veículo-ano, com km, indicadores, nº de sinistros e custo).
+Isso valida o método, não os números: com sinistros reais, carteira_sintetica() dá lugar à tabela de
+apólices x sinistros (uma linha por apólice, com km, indicadores, nº de sinistros e custo). O código
+supõe 1 ano de exposição por linha; com apólices de vigência parcial, a exposição em anos precisa entrar
+no modelo de frequência (alvo = sinistros/ano de exposição, sample_weight = anos).
 
 Modelos (scikit-learn, ligação log):
   frequência  nº de sinistros ~ Poisson, variáveis = indicadores padronizados (escala log) + log(km/ano)

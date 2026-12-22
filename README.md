@@ -4,8 +4,9 @@ Pipeline de ponta a ponta em Python para dados de rastreadores veiculares: extra
 rastreador, limpa o ruído do GPS (regras + filtro de Kalman), reconstrói viagens e paradas, casa o
 trajeto com as vias (map matching por HMM, inclusive nas ruas reais do OpenStreetMap), mede o
 comportamento ao volante, mapeia zonas de risco em hexágonos H3, encontra pontos críticos com
-DBSCAN/HDBSCAN, gera um score de risco por motorista (validado com GLMs de sinistro) e dispara alertas de possível roubo ou furto
-(guincho, bloqueador de sinal e saída da cerca eletrônica de madrugada). Tudo validado contra um gabarito.
+DBSCAN/HDBSCAN, gera um score de risco por motorista (com o método de validação por GLMs de sinistro
+testado numa carteira sintética) e dispara alertas de possível roubo ou furto (guincho, bloqueador de
+sinal e saída da cerca eletrônica de madrugada). Tudo validado contra um gabarito.
 
 ```
 API do rastreador ─► raw (CSV.gz) ─► bronze (Parquet) ─► silver (pontos limpos) ─► gold ─► API / mapa / SQL / ClickHouse
@@ -31,7 +32,7 @@ Como a simulação tem gabarito, cada etapa foi medida:
 | Roubos simulados (3 por guincho, 3 com bloqueador) | 6 de 6 detectados pelas regras de sinal; guincho em ~10 s; bloqueador em 4 min |
 | Cerca eletrônica da base (saída entre 0h e 5h) | 6 de 6 roubos e 4 de 4 usos indevidos, **nenhum alarme falso** |
 | Uso indevido de madrugada (8 viagens) | 5 marcadas pelo Isolation Forest; as 8 entre as 31 mais suspeitas de 784 |
-| Sinistros: GLM Poisson numa carteira sintética de 20 mil veículos-ano | efeitos recuperados (freadas: razão de taxas 1,37 por desvio-padrão, verdade 1,35; elasticidade da km 0,67, verdade 0,70); com os pesos certos o score atinge 98% do Gini possível; quando a verdade discorda dos pesos, o score cai para 76% e o GLM fica em ~100% |
+| Sinistros: GLM Poisson numa carteira sintética de 20 mil veículos-ano | efeitos recuperados (freadas: razão de taxas 1,37 por desvio-padrão, verdade 1,35; elasticidade da km 0,67, verdade 0,70); no cenário desenhado parecido com os pesos do score, score e GLM ficam perto do Gini possível (98% e 96% nesta carteira; 94% e 95% na média de 10 sementes); quando a verdade discorda dos pesos, o score cai para 76% (61% na média) e o GLM fica em 101% (95% na média) |
 
 ## Tecnologias x onde estão no código
 
@@ -202,12 +203,16 @@ real. Em cima dela, três GLMs com ligação log (scikit-learn):
 
 A comparação com o score é feita por km (o score não usa a km) e no conjunto de teste (30%), com o Gini
 da curva de Lorenz em relação ao Gini da própria verdade. No cenário principal os efeitos verdadeiros
-foram escolhidos parecidos com os pesos do score, e o score atinge 98% do Gini possível (GLM: 96%).
-No cenário em que a verdade discorda dos pesos (noite e zonas de risco pesam mais que freadas), o score
-cai para 76% e o GLM fica em ~100%, porque aprende os pesos com os sinistros. Conclusão honesta: isso
-valida o **método**, não os pesos; com sinistros reais basta trocar a carteira sintética pela tabela de
-apólices x sinistros. Saídas: `data/gold/sinistro_esperado_motoristas.parquet` (frequência, custo médio
-e prêmio puro esperados por motorista da frota) e a figura 12.
+foram escolhidos parecidos com os pesos do score, **por isso o score vai bem**: 98% do Gini possível
+nesta carteira (GLM: 96%). No cenário em que a verdade discorda dos pesos (noite e zonas de risco pesam
+mais que freadas), o score cai para 76% e o GLM fica em 101%, porque aprende os pesos com os sinistros.
+Uma carteira só é um sorteio: repetindo `avaliar()` com as sementes 1 a 10, o cenário principal dá 94%
+(score) e 95% (GLM) em média, um empate, e o alternativo dá 61% ± 12 (score) e 95% ± 4 (GLM).
+Conclusão honesta: isso valida o **método**, não os pesos, e nenhum sinistro real foi usado. Com
+sinistros reais, a carteira sintética dá lugar à tabela de apólices x sinistros, com a exposição de cada
+apólice em anos (o código hoje supõe 1 ano por linha). Saídas: a figura 12 e
+`data/gold/sinistro_esperado_motoristas.parquet` (frequência, custo médio e prêmio puro esperados por
+motorista da frota).
 
 **12. Alertas de segurança (`seguranca.py`).** Movimento com ignição desligada (guincho/prancha);
 silêncio em movimento por 200 s (possível bloqueador de sinal); reaparecimento a mais de 1 km de onde
@@ -241,6 +246,10 @@ seguro porque cada etapa é idempotente. O GitHub Actions roda os testes e o pip
 - **Os sinistros são simulados.** A etapa 11b mostra que o método funciona e que o GLM recupera os
   efeitos, mas os pesos do score só podem ser calibrados com sinistros reais (frequência e severidade)
   e com variáveis que a telemetria não vê (idade do veículo, tipo de uso, região de pernoite).
+  A carteira aproxima cada indicador por uma lognormal: nos indicadores com muitos zeros na frota (% de km
+  à noite, % do tempo em excesso), isso gera valores impossíveis (acima de 100%) em parte das apólices.
+  O score não muda com isso (usa só a ordem dos valores); no GLM, o piso de 0,05 antes do log corta 7% a
+  14% desses dois indicadores e atenua um pouco os seus coeficientes (cerca de 5%).
 - **Alertas de roubo** em dados reais terão mais falso positivo (garagem subterrânea, área de sombra);
   os limiares devem ser ajustados com o histórico de ocorrências confirmadas.
 - **Escala.** Pandas aqui; com 230 mil veículos transmitindo, o mesmo desenho vai para processamento por
