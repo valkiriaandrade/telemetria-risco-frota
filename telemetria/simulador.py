@@ -1,8 +1,9 @@
 """
 Simulador de telemetria de frota com GABARITO (ground truth).
 
-Gera pontos de GPS de veículos de entrega em São Paulo como um rastreador real enviaria
-(a cada 2 s em movimento, heartbeat a cada 60 s parado com ignição desligada), e injeta:
+Gera pontos de GPS de veículos de entrega nas ruas reais do Ipiranga (São Paulo), seguindo o
+grafo do OpenStreetMap (malha_osm.py), como um rastreador real enviaria (a cada 2 s em
+movimento, heartbeat a cada 60 s parado com ignição desligada), e injeta:
   * ruído de posição proporcional ao HDOP, saltos de multipercurso, coordenadas (0,0),
     registros duplicados, fora de ordem e buracos de sinal (túneis);
   * frenagens e arrancadas bruscas, mais frequentes em motoristas agressivos e em
@@ -21,7 +22,7 @@ import numpy as np
 import pandas as pd
 
 from .geo import metros_para_latlon
-from .malha import Malha
+from . import malha_osm
 
 FUSO_OFFSET_H = 3  # São Paulo = UTC-3 (sem horário de verão desde 2019)
 
@@ -67,7 +68,7 @@ class _Trajeto:
     """Simula um trajeto no passo de 1 s com um modelo cinemático simples."""
 
     def __init__(self, xy, limites, motorista, rng, hotspots_xy, raio_hot=250.0,
-                 agressividade_extra=1.0):
+                 agressividade_extra=1.0, cruzamentos=None, p_semaforo=0.055):
         self.xy = xy
         self.lim = limites / 3.6
         self.m = motorista
@@ -80,13 +81,21 @@ class _Trajeto:
         self.cum = np.concatenate([[0], np.cumsum(self.comp)])
         self.dir = seg / self.comp[:, None]
         # restrições: (posição, vmax, espera_s)
+        #   semáforo fechado só em cruzamento (no Ipiranga há ~13 cruzamentos por km; com
+        #   p_semaforo = 0,055 dá ~0,7 parada por km); sem `cruzamentos`, todo vértice conta
+        #   curva: reduz conforme o ângulo da conversão; queda de limite: reduz antes da placa
         rest = []
         for k in range(1, len(xy) - 1):
-            curva = not np.allclose(self.dir[k - 1], self.dir[k])
-            if rng.random() < 0.28:                       # semáforo fechado
+            giro = np.degrees(np.arccos(np.clip(np.dot(self.dir[k - 1], self.dir[k]), -1, 1)))
+            pode_parar = True if cruzamentos is None else bool(cruzamentos[k])
+            if pode_parar and rng.random() < (0.28 if cruzamentos is None else p_semaforo):
                 rest.append([self.cum[k], 0.0, float(rng.uniform(15, 70))])
-            elif curva:
+            elif giro > 60:
                 rest.append([self.cum[k], 6.0, 0.0])
+            elif giro > 30:
+                rest.append([self.cum[k], 9.0, 0.0])
+            elif self.lim[k] < self.lim[k - 1]:
+                rest.append([self.cum[k], self.lim[k] * self.ag, 0.0])
         rest.append([self.cum[-1], 0.0, 0.0])             # fim da viagem
         self.rest = rest
 
@@ -110,7 +119,9 @@ class _Trajeto:
             ruido_vel = 0.9 * ruido_vel + 0.1 * rng.normal(0, 0.3)
             vdes = self.lim[k] * self.ag * (1 + 0.05 * ruido_vel)
             permitido = np.inf
-            for pos, vmax, _ in self.rest[ci:ci + 3]:
+            for pos, vmax, _ in self.rest[ci:ci + 40]:
+                if pos - s > 250:
+                    break
                 d = max(pos - s, 0.0)
                 lim_d = np.sqrt(vmax ** 2 + 2 * 0.75 * m.a_desac * d)
                 if vmax == 0.0:
@@ -131,7 +142,8 @@ class _Trajeto:
                 v = max(0.0, v - a_emerg)
                 emerg -= 1
             elif v < alvo:
-                if v < 1.0 and arranc == 0 and rng.random() < m.p_arrancada:
+                # só conta arrancada se a via deixa acelerar (não logo antes de uma curva)
+                if v < 1.0 and arranc == 0 and alvo >= 8.0 and rng.random() < m.p_arrancada:
                     arranc = 3
                     eventos.append(("arrancada_brusca", t, p.copy(), v))
                 a = float(rng.uniform(3.8, 4.6)) if arranc > 0 else m.a_acel
@@ -170,30 +182,42 @@ def simular(n_veiculos=15, n_dias=10, inicio="2026-11-03", seed=42, intervalo_s=
     gabarito = dict com DataFrames: motoristas, viagens, eventos, hotspots, ruido.
     """
     rng = np.random.default_rng(seed)
-    malha = Malha()
-    L = malha.meia_largura
+    malha = malha_osm.padrao()
     motoristas = _criar_motoristas(n_veiculos, rng)
+    cruz = malha.cruzamentos()                       # nós com 3+ vias, longe da borda
 
-    depositos = [(-9, -9), (8, -10), (0, 9)]
-    clientes = [tuple(rng.integers(-L + 1, L, 2)) for _ in range(45)]
-    # hotspots: 4 cruzamentos movimentados (sorteados entre os 40 mais usados pelas rotas),
-    # a pelo menos 2 km um do outro
+    def sortear_no():
+        return cruz[int(rng.integers(len(cruz)))]
+
+    # 3 depósitos espalhados pelo bairro (sudoeste, sudeste e norte do recorte)
+    largura, altura = malha.xmax - malha.xmin, malha.ymax - malha.ymin
+    depositos = [malha.mais_proximo(malha.xmin + fx * largura, malha.ymin + fy * altura, cruz)
+                 for fx, fy in ((0.25, 0.22), (0.75, 0.25), (0.5, 0.8))]
+    xy_dep = np.array([malha.no_xy(d) for d in depositos])
+    clientes = []
+    while len(clientes) < 45:                        # cliente não fica colado no depósito
+        c = sortear_no()
+        if np.hypot(*(xy_dep - malha.no_xy(c)).T).min() >= 500:
+            clientes.append(c)
+    # hotspots: 4 cruzamentos movimentados (sorteados entre os 60 mais usados pelas rotas),
+    # a pelo menos 1,2 km um do outro
     uso = {}
     locais = depositos + clientes
     for _ in range(400):
         a, b = (locais[int(i)] for i in rng.choice(len(locais), 2, replace=False))
-        nos, _, _ = malha.rota(a, b, rng)
+        nos = malha.rota(a, b)[0]
         for no in nos[1:-1]:
-            uso[no] = uso.get(no, 0) + 1
-    movimentados = sorted(uso, key=uso.get, reverse=True)[:40]
+            if malha.grau[no] >= 3:
+                uso[no] = uso.get(no, 0) + 1
+    movimentados = sorted(uso, key=uso.get, reverse=True)[:60]
     hot_nos = []
     for k in rng.permutation(len(movimentados)):
         no = movimentados[int(k)]
-        if all(np.hypot(no[0] - h[0], no[1] - h[1]) * malha.espacamento_m >= 2000 for h in hot_nos):
+        if all(np.hypot(*(malha.no_xy(no) - malha.no_xy(h))) >= 1200 for h in hot_nos):
             hot_nos.append(no)
         if len(hot_nos) == 4:
             break
-    hot_xy = np.array([malha.no_xy(i, j) for i, j in hot_nos])
+    hot_xy = np.array([malha.no_xy(no) for no in hot_nos])
 
     linhas, ev_rows, viagens_rows = [], [], []
     dia0 = pd.Timestamp(inicio)
@@ -210,16 +234,21 @@ def simular(n_veiculos=15, n_dias=10, inicio="2026-11-03", seed=42, intervalo_s=
             dia = dia0 + pd.Timedelta(days=d)
             if dia.day_of_week == 6:
                 continue
-            hora_ini = (19.0 if m.turno_noite else 7.0) + rng.uniform(0, 1.5)
+            hora_ini = (20.0 if m.turno_noite else 7.0) + rng.uniform(0, 1.0)
             t = int((dia + pd.Timedelta(hours=hora_ini + FUSO_OFFSET_H)).timestamp())
-            n_visitas = int(rng.integers(3, 5) if dia.day_of_week == 5 else rng.integers(4, 8))
+            # rotas no bairro são curtas (~3 km), então o dia tem mais entregas
+            #   (o turno da noite, das 20h, faz menos entregas e volta à base perto da meia-noite)
+            if m.turno_noite:
+                n_visitas = int(rng.integers(5, 9))
+            else:
+                n_visitas = int(rng.integers(4, 8) if dia.day_of_week == 5 else rng.integers(7, 13))
             paradas = [depositos[m.deposito]] + [clientes[c] for c in rng.choice(pref, n_visitas)] \
                 + [depositos[m.deposito]]
             for a, b in zip(paradas[:-1], paradas[1:]):
                 if a == b:
                     continue
-                _, xy, lim = malha.rota(a, b, rng)
-                tr = _Trajeto(xy, lim, m, rng, hot_xy)
+                _, xy, lim, cz = malha.rota(a, b)
+                tr = _Trajeto(xy, lim, m, rng, hot_xy, cruzamentos=cz)
                 pts, evs, t_fim = tr.rodar(t, intervalo_s)
                 vid += 1
                 viagens_rows.append((vid, m.motorista_id, m.placa, t, t_fim, "normal"))
@@ -227,7 +256,8 @@ def simular(n_veiculos=15, n_dias=10, inicio="2026-11-03", seed=42, intervalo_s=
                               for tt, x, y, vv, rr, ig, lv in pts)
                 ev_rows.extend((m.motorista_id, tipo, tt, pp[0], pp[1], vv * 3.6, vid)
                                for tipo, tt, pp, vv in evs)
-                dur = rng.uniform(10, 35) * 60
+                # entrega: 8-25 min; volta à base: descarga e conferência, 45-90 min
+                dur = rng.uniform(45, 90) * 60 if b == depositos[m.deposito] else rng.uniform(8, 25) * 60
                 parado(m, xy[-1], t_fim, dur, pts[-1][4] if pts else 0.0)
                 t = int(t_fim + dur)
 
@@ -236,10 +266,10 @@ def simular(n_veiculos=15, n_dias=10, inicio="2026-11-03", seed=42, intervalo_s=
         m = motoristas[int(rng.integers(0, n_veiculos))]
         dia = dia0 + pd.Timedelta(days=int(rng.integers(0, n_dias)))
         t = int((dia + pd.Timedelta(hours=float(rng.uniform(1.5, 3.0)) + FUSO_OFFSET_H)).timestamp())
-        destino = (int(rng.integers(-L + 1, L)), int(rng.integers(-L + 1, L)))
+        destino = sortear_no()
         for a, b in [(depositos[m.deposito], destino), (destino, depositos[m.deposito])]:
-            _, xy, lim = malha.rota(a, b, rng)
-            tr = _Trajeto(xy, lim, m, rng, hot_xy, agressividade_extra=1.35)
+            _, xy, lim, cz = malha.rota(a, b)
+            tr = _Trajeto(xy, lim, m, rng, hot_xy, agressividade_extra=1.35, cruzamentos=cz)
             pts, evs, t_fim = tr.rodar(t, intervalo_s)
             vid += 1
             viagens_rows.append((vid, m.motorista_id, m.placa, t, t_fim, "uso_indevido"))
@@ -260,13 +290,13 @@ def simular(n_veiculos=15, n_dias=10, inicio="2026-11-03", seed=42, intervalo_s=
         modo = "reboque" if k % 2 == 0 else "jammer"
         t = t_fim_periodo + int(rng.integers(0, 7200))
         dep = depositos[m.deposito]
-        xy_dep = malha.no_xy(*dep)
+        xy_dep = malha.no_xy(dep)
         parado(m, xy_dep, t - 3600, 3600, 0.0)            # estava estacionado
-        destino = (int(rng.integers(-L + 1, L)), int(rng.integers(-L + 1, L)))
-        while abs(destino[0] - dep[0]) + abs(destino[1] - dep[1]) < 12:
-            destino = (int(rng.integers(-L + 1, L)), int(rng.integers(-L + 1, L)))
-        _, xy, lim = malha.rota(dep, destino, rng)
-        tr = _Trajeto(xy, lim, m, rng, np.zeros((0, 2)),
+        destino = sortear_no()
+        while np.hypot(*(malha.no_xy(destino) - xy_dep)) < 2500:   # levado para longe da base
+            destino = sortear_no()
+        _, xy, lim, cz = malha.rota(dep, destino)
+        tr = _Trajeto(xy, lim, m, rng, np.zeros((0, 2)), cruzamentos=cz,
                       agressividade_extra=0.75 if modo == "reboque" else 1.2)
         pts, _, t_fim = tr.rodar(t, intervalo_s)
         if modo == "reboque":

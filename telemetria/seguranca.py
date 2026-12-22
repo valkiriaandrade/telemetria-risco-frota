@@ -62,7 +62,10 @@ def alertas(pontos: pd.DataFrame) -> pd.DataFrame:
         # 2) e 3) silêncio em movimento + reaparecimento distante
         dt = np.diff(t)
         for k in np.flatnonzero(dt >= SILENCIO_MIN_S):
-            andando = v[k] > 5 or (ig[k] == 1 and v[max(k - 1, 0)] > 5)
+            # "andava": em movimento agora, ou com ignição ligada e em movimento no último
+            # minuto (o bloqueador pode ser ligado com o carro parado num semáforo)
+            recente = v[np.searchsorted(t, t[k] - 60):k + 1]
+            andando = v[k] > 5 or (ig[k] == 1 and recente.max() > 5)
             if not andando:
                 continue
             desloc = haversine_m(lat[k], lon[k], lat[k + 1], lon[k + 1])

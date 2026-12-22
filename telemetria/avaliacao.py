@@ -140,7 +140,7 @@ def avaliar_posicao_e_vias(gab: dict, pontos: pd.DataFrame, p_viagem: pd.DataFra
     Só pontos em movimento (> 2 m/s), onde a suavização e o map matching importam.
     """
     from .kalman import kalman_trajetorias
-    from .malha import Malha
+    from . import malha_osm
     if "posicoes" not in gab:
         return {}
     g = gab["posicoes"].copy()
@@ -161,11 +161,11 @@ def avaliar_posicao_e_vias(gab: dict, pontos: pd.DataFrame, p_viagem: pd.DataFra
     pv = p_viagem.merge(g[["veiculo_id", "ts", "limite_verd", "v_ms"]], on=["veiculo_id", "ts"])
     pv = pv[(pv["v_ms"] > 2) & pv["limite_verd"].notna()].sort_values(["viagem_id", "t"])
     verdade = pv["limite_verd"].round().to_numpy()
-    malha = Malha()
+    malha = malha_osm.padrao()
     mm = {}
     lim, _, _ = malha.map_matching(pv["lat_suave"], pv["lon_suave"])
     mm["via_mais_proxima"] = lim
-    lim, _, _ = malha.map_matching(pv["lat_suave"], pv["lon_suave"], pv["direcao"])
+    lim, _, _ = malha.map_matching(pv["lat_suave"], pv["lon_suave"], pv["direcao"], pv["velocidade_kmh"])
     mm["mais_proxima_com_rumo"] = lim
     lim, _, _ = malha.map_matching_hmm(pv["lat_suave"], pv["lon_suave"], pv["viagem_id"])
     mm["hmm_viterbi"] = lim

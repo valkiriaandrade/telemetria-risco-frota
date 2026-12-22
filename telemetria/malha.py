@@ -1,10 +1,10 @@
 """
 Malha viária sintética em grade (ruas a cada 400 m), com três classes de via.
 
-Por que uma grade? Ela é o laboratório controlado: rotas com limite de velocidade
-conhecido e gabarito exato para medir o map matching (via mais próxima x HMM). O grafo
-real fica em osm.py (ruas do Ipiranga, OpenStreetMap), e os motores de produção são o
-OSRM (osrm.py) e o Valhalla (valhalla.py) sobre o grafo completo do OSM.
+Laboratório: a grade tem limites conhecidos e geometria simples, o que deixa o teste unitário
+do HMM legível (tests/test_extras.py). O simulador e o pipeline usam as ruas reais do Ipiranga
+(malha_osm.py, grafo do OpenStreetMap), e os motores de produção são o OSRM (osrm.py) e o
+Valhalla (valhalla.py) sobre o grafo completo do OSM.
 """
 from dataclasses import dataclass
 

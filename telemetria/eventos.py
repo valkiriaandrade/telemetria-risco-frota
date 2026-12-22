@@ -9,8 +9,9 @@ Eventos de condução e métricas por viagem.
   Observação honesta: rastreadores comerciais medem isso no acelerômetro a 10-100 Hz;
   com GPS a 2 s, eventos muito curtos ainda escapam (o recall medido no gabarito mostra isso).
 * Excesso de velocidade: velocidade > limite da via + 10% por pelo menos 6 s.
-  O limite vem do map matching por HMM + Viterbi (malha.map_matching_hmm), que escolhe a
-  sequência de vias mais provável para a viagem inteira usando distância e rumo.
+  O limite vem do map matching por HMM + Viterbi nas ruas do OpenStreetMap
+  (malha_osm.map_matching_hmm), que escolhe a sequência de trechos mais provável para a
+  viagem inteira usando distância, rumo e distância pela rua.
 * Condução noturna: km rodados entre 22h e 5h (hora local).
 """
 from __future__ import annotations
@@ -20,7 +21,7 @@ import pandas as pd
 
 from .config import FUSO_LOCAL
 from .config import LIMIARES as L
-from .malha import Malha
+from . import malha_osm
 
 
 def _episodios(flag: np.ndarray, t: np.ndarray, grupo: np.ndarray, min_s: float):
@@ -41,9 +42,9 @@ def _episodios(flag: np.ndarray, t: np.ndarray, grupo: np.ndarray, min_s: float)
     return eps
 
 
-def detectar_eventos(pontos: pd.DataFrame, malha: Malha | None = None):
+def detectar_eventos(pontos: pd.DataFrame, malha: malha_osm.MalhaOSM | None = None):
     """Retorna (pontos enriquecidos, tabela de eventos)."""
-    malha = malha or Malha()
+    malha = malha or malha_osm.padrao()
     p = pontos[pontos["viagem_id"].notna()].sort_values(["viagem_id", "t"]).copy()
     v = p["velocidade_kmh"].to_numpy() / 3.6
     t = p["t"].to_numpy()

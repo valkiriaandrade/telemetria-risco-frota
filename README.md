@@ -2,7 +2,7 @@
 
 Pipeline de ponta a ponta em Python para dados de rastreadores veiculares: extrai os dados da API do
 rastreador, limpa o ruído do GPS (regras + filtro de Kalman), reconstrói viagens e paradas, casa o
-trajeto com as vias (map matching por HMM, inclusive nas ruas reais do OpenStreetMap), mede o
+trajeto com as ruas reais do OpenStreetMap (map matching por HMM), mede o
 comportamento ao volante, mapeia zonas de risco em hexágonos H3, encontra pontos críticos com
 DBSCAN/HDBSCAN, gera um score de risco por motorista (com o método de validação por GLMs de sinistro
 testado numa carteira sintética) e dispara alertas de possível roubo ou furto (guincho, bloqueador de
@@ -16,24 +16,25 @@ API do rastreador ─► raw (CSV.gz) ─► bronze (Parquet) ─► silver (pon
 
 ## Resultados em 30 segundos
 
-Frota simulada de 15 veículos em São Paulo, 10 dias, ~309 mil pontos de GPS (a cada 2 s em movimento).
-Como a simulação tem gabarito, cada etapa foi medida:
+Frota simulada de 15 veículos rodando nas **ruas reais do Ipiranga, em São Paulo** (grafo do OpenStreetMap,
+rota mais rápida), 10 dias, ~279 mil pontos de GPS (a cada 2 s em movimento). Como a simulação tem
+gabarito, cada etapa foi medida:
 
 | Etapa | Resultado medido |
 |---|---|
-| Filtro de saltos de GPS (multipercurso) | precisão 99,9%, recall 97,8% |
-| Suavização do GPS (erro em relação à posição real) | bruto 5,2 m → mediana móvel 3,9 m → **Kalman + RTS 2,7 m** (p95: 9,3 → 4,0 m) |
-| Viagens reconstruídas (stay points) | 784 de 788, precisão 99%, recall 98,7% |
-| Frenagens bruscas (só GPS, 2 s) | precisão 100%, recall 77% (era 64%: frenagem dividida entre duas amostras, ver etapa 6) |
-| Arrancadas bruscas | precisão 99%, recall 83% |
-| Map matching nas **ruas reais do Ipiranga (OSM)** | limite de velocidade certo: 93% → **98%** (GPS bom) e 80% → **88%** (GPS ruim, 15 m), via mais próxima → HMM |
-| Cruzamentos perigosos (4 no gabarito) | os 4 entre as 5 primeiras posições do ranking H3 (entre 381 hexágonos); os 4 também achados pelo DBSCAN e pelo HDBSCAN |
-| Pontos críticos: DBSCAN x HDBSCAN | DBSCAN: 7 pontos compactos, os 4 cruzamentos nas posições 1 a 4; HDBSCAN: 29 clusters, os 4 cruzamentos nas posições 1, 2, 9 e 14 |
-| Score de risco x agressividade real | correlação de Spearman 0,92 |
-| Roubos simulados (3 por guincho, 3 com bloqueador) | 6 de 6 detectados pelas regras de sinal; guincho em ~10 s; bloqueador em 4 min |
+| Filtro de saltos de GPS (multipercurso) | precisão 100%, recall 97,0% |
+| Suavização do GPS (erro em relação à posição real) | bruto 4,8 m → mediana móvel 4,4 m → **Kalman + RTS 2,8 m** (p95: 9,4 → 4,8 m) |
+| Viagens reconstruídas (stay points) | 1.192 de 1.215, precisão 99,3%, recall 97,4% |
+| Frenagens bruscas (só GPS, 2 s) | precisão 99,7%, recall 80% (seria 68% sem a regra da frenagem dividida entre duas amostras, ver etapa 6) |
+| Arrancadas bruscas | precisão 100%, recall 73% |
+| Map matching nas **ruas reais do Ipiranga (OSM)** | limite de velocidade certo na frota (GPS já suavizado): 97,7% → **99,9%**; com GPS bruto: 93% → **98%** (5 m) e 80% → **88%** (15 m), via mais próxima → HMM |
+| Cruzamentos perigosos (4 no gabarito) | os 4 entre as 5 primeiras posições do ranking H3 (entre 158 hexágonos publicáveis); os 4 também achados pelo DBSCAN e pelo HDBSCAN |
+| Pontos críticos: DBSCAN x HDBSCAN | DBSCAN: 12 pontos, os 4 cruzamentos nas posições 1 a 4; HDBSCAN: 27 clusters menores, os 4 cruzamentos nas posições 1, 2, 3 e 6 |
+| Score de risco x agressividade real | correlação de Spearman 0,85 (só a parte de comportamento: 0,93) |
+| Roubos simulados (3 por guincho, 3 com bloqueador) | 6 de 6 detectados pelas regras de sinal; guincho em ~12 s; bloqueador em 4 min |
 | Cerca eletrônica da base (saída entre 0h e 5h) | 6 de 6 roubos e 4 de 4 usos indevidos, **nenhum alarme falso** |
-| Uso indevido de madrugada (8 viagens) | 5 marcadas pelo Isolation Forest; as 8 entre as 31 mais suspeitas de 784 |
-| Sinistros: GLM Poisson numa carteira sintética de 20 mil veículos-ano (nenhum sinistro real) | efeitos recuperados (freadas: razão de taxas 1,41 por desvio-padrão, verdade 1,35; elasticidade da km 0,67, verdade 0,70); no cenário desenhado parecido com os pesos do score, score e GLM empatam perto do Gini possível (96% ± 3 e 96% ± 3 em 10 sementes); quando a verdade discorda dos pesos, o score cai para 70% ± 11 e o GLM fica em 93% ± 4 |
+| Uso indevido de madrugada (8 viagens) | as 8 marcadas pelo Isolation Forest (24 marcadas no total); as 8 entre as 20 mais suspeitas de 1.192 |
+| Sinistros: GLM Poisson numa carteira sintética de 20 mil veículos-ano (nenhum sinistro real) | efeitos recuperados (tempo em excesso: razão de taxas 1,23 por desvio-padrão, verdade 1,22; freadas 1,26, verdade 1,35; elasticidade da km 0,68, verdade 0,70); no cenário desenhado parecido com os pesos do score, score e GLM empatam perto do Gini possível (94% ± 4 cada, em 10 sementes); quando a verdade discorda dos pesos, o score cai para 54% ± 12 e o GLM fica em 94% ± 6 |
 
 Para explorar esses resultados com gráficos e tabelas, veja o notebook de análise exploratória
 [`notebooks/01_eda_resultados.ipynb`](notebooks/01_eda_resultados.ipynb), que o GitHub mostra já executado.
@@ -42,13 +43,13 @@ Para explorar esses resultados com gráficos e tabelas, veja o notebook de anál
 
 | Tema | Onde |
 |---|---|
-| Python, POO, testes | `telemetria/` (dataclasses `Limiares`, `Malha`, `Motorista`), `tests/` com **36 testes** (pytest) |
+| Python, POO, testes | `telemetria/` (classes `MalhaOSM`, `ModeloSinistros`, dataclasses `Limiares`, `Motorista`), `tests/` com **38 testes** (pytest) |
 | APIs | extração com retry/backoff em `extracao.py` contra a API do fornecedor (`fonte_api.py`); API de consumo em `api.py` (FastAPI) |
 | ETL e camadas | raw → bronze → silver → gold (`ingestao.py`, `limpeza.py`, `viagens.py`, `eventos.py`, ...), carga **incremental** e idempotente |
 | Parquet | bronze particionada por data; silver e gold em Parquet; leitura com DuckDB e ClickHouse |
 | Filtros de ruído de GPS | regras (`limpeza.py`) + **filtro de Kalman com suavizador RTS** (`kalman.py`) |
 | Viagens, paradas, distâncias, velocidades | stay points (`viagens.py`), haversine e velocidade implícita (`geo.py`) |
-| Map matching / OSM / OSRM / Valhalla | HMM + Viterbi na grade (`malha.py`) e no **grafo real do OpenStreetMap** (`osm.py`, GeoPandas + networkx); cliente OSRM `/match` (`osrm.py`), cliente Valhalla `/trace_attributes` com limite de velocidade por trecho (`valhalla.py`), os dois no `docker-compose.yml` |
+| Map matching / OSM / OSRM / Valhalla | simulação e HMM + Viterbi no **grafo real do OpenStreetMap** (`malha_osm.py`, vetorizado; `osm.py` baixa as vias e faz o benchmark com GPS bruto; GeoPandas + Shapely + networkx); cliente OSRM `/match` (`osrm.py`), cliente Valhalla `/trace_attributes` com limite de velocidade por trecho (`valhalla.py`), os dois no `docker-compose.yml` |
 | H3 / S2 / Geohash | zonas H3 com bayesiano empírico (`zonas.py`); comparação **H3 x S2 x Geohash** (`grades.py`) |
 | GeoPandas / Shapely | vias do OSM como GeoDataFrame em SIRGAS 2000 / UTM 23S, **cercas eletrônicas** com `sjoin` e buffers, STRtree, exportação **GeoPackage/GeoJSON** (`cercas.py`, `osm.py`) |
 | Mapas de eventos e zonas de risco | `mapas.py`: mapa folium com camadas + 13 figuras |
@@ -71,7 +72,7 @@ python -m venv .venv
 pip install -r requirements.txt
 
 python -m telemetria.pipeline      # simula, extrai, processa, valida e gera o relatório (~2 min)
-python -m pytest -q                # 36 testes
+python -m pytest -q                # 38 testes
 python -m telemetria.pipeline --sem-simular --incremental   # reprocessa só o que chegou de novo
 python -m telemetria.consultas     # consultas SQL (DuckDB) direto nos Parquet
 python -m telemetria.clickhouse_carga   # esquema + consultas no ClickHouse embarcado (chdb; no Windows, ver abaixo)
@@ -118,22 +119,28 @@ descarte: duplicado; fora da área ou (0,0); HDOP > 5; e salto, quando a velocid
 ponto anterior **e** até o próximo passa de 180 km/h. Depois, **filtro de Kalman** de velocidade
 constante: o HDOP de cada ponto vira a incerteza da medida (ponto ruim pesa menos) e a inércia do
 veículo segura o tremido. Como o pipeline roda em lote, o **suavizador RTS** passa de trás para frente
-e usa também os pontos seguintes. Resultado no gabarito: erro de 5,2 m (bruto), 3,9 m (mediana móvel),
-4,4 m (Kalman só para frente, que é o que daria para fazer em tempo real) e 2,7 m (Kalman + RTS).
+e usa também os pontos seguintes. Resultado no gabarito: erro de 4,8 m (bruto), 4,4 m (mediana móvel),
+4,2 m (Kalman só para frente, que é o que daria para fazer em tempo real) e 2,8 m (Kalman + RTS).
 
 **4. Viagens e paradas (`viagens.py`).** Detecção de *stay points* (Li et al., 2008): parada é ficar
 num raio de 120 m por pelo menos 5 min. Semáforo e trânsito não viram parada. Lacuna de sinal maior
-que 30 min encerra a viagem. A ignição não entra na regra (nem todo rastreador envia) e serve de conferência.
+que 30 min encerra a viagem. O raio de 120 m engole a chegada e a saída, então a parada fica só com o
+trecho parado: a frenagem de chegada e a arrancada de saída voltam para a viagem (no gabarito, o recall
+das arrancadas sobe de 66% para 73% e o das frenagens de 77% para 80%). A ignição não entra na regra (nem todo rastreador envia) e serve de conferência.
 
-**5. Map matching (`malha.py`, `osm.py`, `osrm.py`, `valhalla.py`).** Para saber o limite de velocidade é preciso saber
+**5. Map matching (`malha_osm.py`, `osm.py`, `osrm.py`, `valhalla.py`).** Para saber o limite de velocidade é preciso saber
 em que via o carro está. O método é um **HMM com Viterbi** (Newson & Krumm, 2009): os estados ocultos
 são as vias candidatas; a emissão diz que o GPS cai perto da via certa; a transição diz que a distância
 pela rua entre dois pontos deve ser parecida com a distância em linha reta. O Viterbi escolhe a sequência
 mais provável da viagem inteira, em vez de decidir ponto a ponto.
-- Na grade simulada, o ganho é pequeno (99,5% → 99,9% sem o rumo; com o rumo, os dois métodos chegam a 100%).
-- Nas **ruas reais do Ipiranga** (14 mil trechos do OpenStreetMap, grafo com 11 mil cruzamentos), viagens
-  simuladas pela rota mais rápida mostram a diferença: com GPS bom (5 m), o limite certo sobe de 93% para
-  98% e a via certa de 89% para 94%; com GPS ruim de cânion urbano (15 m), o limite certo sobe de 80% para 88%.
+- O grafo é o das **ruas reais do Ipiranga** (14 mil trechos do OpenStreetMap, 11 mil cruzamentos). A frota
+  inteira roda nele, e o pipeline casa cada viagem com ele (`malha_osm.py`): candidatos com STRtree, distância
+  pela rua tirada de uma tabela nó a nó (Dijkstra com corte de 300 m) e só o laço do Viterbi em Python,
+  ~240 mil pontos de viagem em cerca de 10 s. Com o GPS já suavizado pelo Kalman, o limite certo vai de 97,7%
+  (via mais próxima) para 99,6% (HMM) e 99,9% (HMM com o rumo do GPS).
+- Com GPS bruto (`osm.py`, viagens simuladas pela rota mais rápida, sem o Kalman) a diferença aparece mais:
+  com GPS bom (5 m), o limite certo sobe de 93% para 98% e a via certa de 89% para 94%; com GPS ruim de
+  cânion urbano (15 m), o limite certo sobe de 80% para 88%.
   O erro que sobra está em avenidas de pista dupla, porque o grafo aqui ignora a mão de direção.
   Em produção, o OSRM (`osrm.py` + `docker-compose.yml`) faz o mesmo HMM com o grafo completo.
 - **OSRM x Valhalla.** Os dois fazem o HMM em C++ sobre o grafo completo do OSM (com mão de direção). O OSRM
@@ -150,12 +157,12 @@ mais provável da viagem inteira, em vez de decidir ponto a ponto.
 −3,5 m/s², arrancada acima de +3,2 m/s², ambas acima de 20 km/h. Excesso de velocidade: mais de 10%
 acima do limite da via (vindo do map matching) por pelo menos 6 s.
 
-Frenagem dividida entre duas amostras: das frenagens perdidas pela regra de −3,5 m/s², 89 de 93
+Frenagem dividida entre duas amostras: quase todas as frenagens perdidas pela regra de −3,5 m/s²
 começavam exatamente no instante de uma amostra. Uma freada de ~2 s cai então metade em cada intervalo
 de 2 s, e nenhum dos dois passa do limiar (cada um fica entre −2 e −3,5 m/s²). Regra extra: também é
 freada quando a média de dois intervalos seguidos é ≤ −2,4 m/s² e cada um é ≤ −1,8 m/s². No gabarito,
-o recall sobe de 64% para 77% sem nenhum falso positivo. Baixar só o limiar não funciona: com −2,6 m/s²
-o recall vai a 82%, mas surgem 50 falsos positivos (frenagens normais em semáforo).
+o recall sobe de 68% para 80% sem nenhum falso positivo novo. Baixar só o limiar não funciona: com −2,6 m/s²
+o recall vai a 85%, mas surgem 50 falsos positivos (frenagens normais em semáforo).
 
 **7. Zonas de risco H3 (`zonas.py`) e a comparação com S2 e Geohash (`grades.py`).** Hexágonos de
 resolução 9 (~0,1 km²). Taxa = eventos por 100 km rodados dentro do hexágono, ajustada por **bayesiano
@@ -183,15 +190,17 @@ algoritmos de densidade dizem *onde os eventos se amontoam*, com o formato real.
 
 | | DBSCAN | HDBSCAN |
 |---|---|---|
-| Pontos críticos | 7 | 29 |
-| Eventos dentro de algum cluster | 18% | 64% |
-| Clusters a até 300 m de um hexágono H3 de risco alto | 71% | 38% |
-| Posição dos 4 cruzamentos do gabarito | 1, 2, 4 e 3 | 1, 14, 9 e 2 |
+| Pontos críticos | 12 | 27 |
+| Eventos dentro de algum cluster | 69% | 69% |
+| Raio (p90) do cluster mediano | ~190 m | ~110 m |
+| Clusters a até 300 m de um hexágono H3 de risco alto | 33% | 52% |
+| Posição dos 4 cruzamentos do gabarito | 3, 2, 1 e 4 | 6, 2, 3 e 1 |
 
-O DBSCAN isolou os pontos críticos compactos e pôs os 4 cruzamentos no topo. O HDBSCAN cobriu muito mais
-eventos, mas "escorreu" ao longo das avenidas e fragmentou o risco em mais clusters. Aqui o DBSCAN com eps
-calibrado prioriza melhor; o HDBSCAN compensa quando a densidade muda muito entre regiões (centro x
-periferia) e não existe um eps único. A figura 6 mostra os dois lado a lado. DBSCAN também agrupa as
+Nas ruas reais os eventos se concentram nas avenidas e os dois agrupam a mesma fração deles. O DBSCAN junta
+trechos vizinhos em poucos pontos maiores e pôs os 4 cruzamentos no topo. O HDBSCAN separa mais clusters,
+mais compactos, que coincidem mais com os hexágonos H3 de risco alto, mas deixou um cruzamento em 6º. Para
+uma lista curta de pontos a fiscalizar, o DBSCAN com eps calibrado prioriza melhor; o HDBSCAN compensa
+num mapa detalhado e quando a densidade muda muito entre regiões (centro x periferia) e não existe um eps único. A figura 6 mostra os dois lado a lado. DBSCAN também agrupa as
 **paradas** em locais habituais (depósitos, clientes).
 
 **9. Viagens anômalas (`anomalias.py`).** Isolation Forest (não supervisionado) com atributos da
@@ -201,8 +210,10 @@ viagem e com o quanto o horário foge do padrão **daquele** motorista. Limite h
 **10. Cercas eletrônicas (`cercas.py`).** A base de cada veículo é aprendida dos dados: o local (cluster
 DBSCAN de paradas) onde ele passa mais horas parado. A cerca é o polígono convexo dessas paradas com
 buffer de 150 m, em metros (SIRGAS 2000 / UTM 23S). Um *spatial join* do GeoPandas diz se cada ponto está
-dentro; sair da base entre 0h e 5h gera alerta de prioridade alta. Pegou os 6 roubos (inclusive os com
-bloqueador, porque a saída acontece antes de o sinal cair) e as 4 saídas de uso indevido, sem nenhum falso.
+dentro; sair da base entre 0h e 5h, depois de ficar 10 min ou mais estacionado nela, gera alerta de
+prioridade alta. Um ou dois pontos fora entre pontos dentro são salto de GPS e não contam, e passar de carro
+pela cerca numa entrega noturna também não. Pegou os 6 roubos (inclusive os com bloqueador, porque a saída
+acontece antes de o sinal cair) e as 4 saídas de uso indevido, sem nenhum falso.
 
 **11. Score de risco (`score.py`).** 75% comportamento (frenagens e arrancadas por 100 km, % do tempo
 acima do limite) e 25% exposição (% de km à noite, % de km em zonas de risco). Cada indicador vira
@@ -212,16 +223,17 @@ percentil dentro da frota; as taxas passam por encolhimento bayesiano antes. Sa�
 Sinistro é raro (da ordem de 1 a cada 10 veículos por ano) e a frota simulada tem 15 veículos em 10 dias:
 não há sinistro para modelar. Então o pipeline monta uma **carteira sintética de 20 mil veículos-ano**:
 - **indicadores**: cópula gaussiana sobre as distribuições medidas na frota. Cada indicador é "zero ou
-  não" (27% das apólices têm zero de tempo em excesso e 40% zero de km noturno, como na frota) mais uma
+  não" (7% das apólices têm zero de tempo em excesso e 26% zero de km noturno, como na frota) mais uma
   distribuição só dos positivos: lognormal para as taxas por 100 km e logit-normal para os percentuais,
   que ficam sempre entre 0 e 100. As correlações vêm dos postos dos 15 motoristas, encolhidas pela metade;
 - **sinistros**: gerados a partir dos indicadores *reais* por um processo conhecido; os modelos só veem
   os indicadores *medidos*, com ruído. Esse ruído atenua os coeficientes em cerca de 4% (1/√1,09).
 
 Em cima dela, três GLMs com ligação log (scikit-learn), com log(1 + indicador) padronizado e log(km/ano):
-- **frequência**: nº de sinistros ~ Poisson. `exp(coeficiente)` é a razão de taxas: freadas +1 desvio-padrão
-  → 1,41x mais sinistros (verdade 1,35x). A elasticidade da km saiu 0,67 (verdade 0,70): dobrar a km não
-  dobra o risco;
+- **frequência**: nº de sinistros ~ Poisson. `exp(coeficiente)` é a razão de taxas: tempo em excesso +1
+  desvio-padrão → 1,23x mais sinistros (verdade 1,22x); freadas → 1,26x (verdade 1,35x; freadas, arrancadas
+  e excesso são muito correlacionados, e o GLM divide o efeito entre eles). A elasticidade da km saiu 0,68
+  (verdade 0,70): dobrar a km não dobra o risco;
 - **severidade**: custo médio por sinistro ~ Gama, só nas apólices com sinistro, com peso = nº de sinistros;
 - **prêmio puro**: custo total ~ Tweedie (p = 1,5), que junta a massa de zeros e a cauda do custo num modelo
   só. Aqui frequência e severidade dependem de indicadores diferentes, então o produto frequência ×
@@ -231,9 +243,9 @@ A comparação com o score usa só a parte de **comportamento** (o GLM sem o ter
 usa a km), por km rodado e no conjunto de teste (30%). A métrica é o Gini da curva de Lorenz dividido pelo
 Gini da própria verdade (o "Gini possível"); o lift da figura 12 usa decis com a mesma km cada. Uma carteira só é um sorteio, então o resultado é
 a média de 10 sementes. No cenário principal os efeitos verdadeiros foram escolhidos parecidos com os pesos
-do score, **por isso o score vai bem**: score e GLM empatam (96% ± 3 do Gini possível cada). No cenário em
+do score, **por isso o score vai bem**: score e GLM empatam (94% ± 4 do Gini possível cada). No cenário em
 que a verdade discorda dos pesos (noite e zonas de risco pesam mais que freadas), o score cai para
-70% ± 11 e o GLM fica em 93% ± 4, porque aprende os pesos com os sinistros.
+54% ± 12 e o GLM fica em 94% ± 6, porque aprende os pesos com os sinistros.
 
 Conclusão honesta: isso valida o **método**, não os pesos, e nenhum sinistro real foi usado. Com sinistros
 reais, a carteira sintética dá lugar à tabela de apólices x sinistros, com a exposição de cada apólice em
@@ -242,8 +254,9 @@ anos (o código hoje supõe 1 ano por linha). Saídas: a figura 12 e
 motorista da frota).
 
 **12. Alertas de segurança (`seguranca.py`).** Movimento com ignição desligada (guincho/prancha);
-silêncio em movimento por 200 s (possível bloqueador de sinal); reaparecimento a mais de 1 km de onde
-sumiu. Alertas do mesmo veículo a menos de 30 min viram uma ocorrência só.
+silêncio por 200 s de quem andava no último minuto (possível bloqueador de sinal; o bloqueador pode ser
+ligado com o carro parado num semáforo); reaparecimento a mais de 1 km de onde sumiu. Alertas do mesmo
+veículo a menos de 30 min viram uma ocorrência só.
 
 **13. Entrega.** API FastAPI lendo a gold com DuckDB (`/motoristas`, `/zonas-risco` em GeoJSON,
 `/risco-local?lat=&lon=`, `/viagens/anomalas`, `/seguranca/ocorrencias`), consultas SQL, mapa folium com
@@ -263,9 +276,10 @@ seguro porque cada etapa é idempotente. O GitHub Actions roda os testes e o pip
 
 ## Limitações (e o que eu faria com dados reais)
 
-- **Dados simulados.** A frota roda numa grade com vias de 40, 60 e 90 km/h, porque é ela que dá o
-  gabarito para medir cada etapa. As ruas reais do OSM entram no map matching (etapa 5), com viagens
-  simuladas sobre elas. O grafo do OSM aqui é não direcionado (sem mão de direção).
+- **Dados simulados.** As ruas e os limites de velocidade são os reais do OSM, mas motoristas, entregas,
+  eventos e ruído do GPS são simulados, para ter o gabarito que mede cada etapa. O grafo aqui é não
+  direcionado (sem mão de direção), então uma rota simulada pode usar uma rua de mão única no sentido
+  errado. A grade sintética (`malha.py`) ficou só como laboratório do teste unitário do HMM.
 - **Frenagem só por GPS a cada 2 s ainda perde ~1/4 dos eventos curtos.** Rastreadores com
   acelerômetro (10–100 Hz) resolvem; o pipeline aceita o evento vindo do dispositivo. Os limiares da
   regra de frenagem dividida foram calibrados no simulador e precisam ser validados com eventos
@@ -275,8 +289,10 @@ seguro porque cada etapa é idempotente. O GitHub Actions roda os testes e o pip
   e com variáveis que a telemetria não vê (idade do veículo, tipo de uso, região de pernoite). As
   distribuições da carteira vêm de só 15 motoristas, e o cenário principal foi desenhado parecido com os
   pesos do score.
-- **Alertas de roubo** em dados reais terão mais falso positivo (garagem subterrânea, área de sombra);
-  os limiares devem ser ajustados com o histórico de ocorrências confirmadas.
+- **Alertas de roubo** já têm falso positivo na simulação: 9 das 15 ocorrências são buracos de sinal
+  simulados (túneis) no meio do dia, e 4 delas sobem para prioridade alta porque o veículo reaparece a mais
+  de 1 km. Em dados reais haverá mais (garagem subterrânea, área de sombra); os limiares devem ser ajustados
+  com o histórico de ocorrências confirmadas, e um mapa das áreas de sombra conhecidas tira boa parte deles.
 - **Escala.** Pandas aqui; com 230 mil veículos transmitindo, o mesmo desenho vai para processamento por
   partição (data/veículo) em Spark ou Polars, ClickHouse como armazenamento analítico e alertas em streaming.
 - **O DAG do Airflow, o OSRM e o Valhalla não rodam no CI** (precisam de servidor e do grafo do OSM); os
@@ -293,14 +309,14 @@ seguro porque cada etapa é idempotente. O GitHub Actions roda os testes e o pip
 ## Estrutura
 
 ```
-telemetria/      simulador, fonte_api, extracao, ingestao, limpeza, kalman, viagens, malha, eventos,
+telemetria/      simulador, fonte_api, extracao, ingestao, limpeza, kalman, viagens, malha_osm, malha, eventos,
                  zonas, grades, agrupamentos, anomalias, cercas, score, sinistros, seguranca, osm, osrm,
                  valhalla, clickhouse_carga, avaliacao, mapas, api, pipeline, config
 clickhouse/      esquema (MergeTree, materialized view) e consultas
 sql/             consultas DuckDB
 notebooks/       análise exploratória dos resultados (Jupyter, já executado)
 orquestracao/    DAG do Airflow
-tests/           36 testes (unidade, ponta a ponta, API, extração, incremental, ClickHouse, OSRM, Valhalla, GLM)
+tests/           38 testes (unidade, ponta a ponta, API, extração, incremental, ClickHouse, OSRM, Valhalla, GLM)
 data/osm/        vias do Ipiranga (OpenStreetMap via Overture, ODbL)
 data/gold/       tabelas finais (Parquet) e camadas geográficas (GeoPackage, GeoJSON)
 relatorio/       mapa, figuras e métricas geradas

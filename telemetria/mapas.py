@@ -133,8 +133,8 @@ def mapa_zonas(p, ev, zonas, anom, descartados, gab=None, destino=None, alertas=
         cf.add_to(m)
     aviso = ('<div style="position:fixed;bottom:28px;left:10px;z-index:9999;background:white;padding:6px 10px;'
              'border-radius:4px;box-shadow:0 1px 4px rgba(0,0,0,.3);font:12px sans-serif;max-width:340px">'
-             '<b>Frota simulada.</b> Os trajetos seguem uma malha sintética posicionada sobre o Ipiranga; '
-             'o fundo mostra as ruas reais (OpenStreetMap).</div>')
+             '<b>Frota simulada</b> nas ruas reais do Ipiranga: cada viagem segue a rota mais rápida '
+             'no grafo viário do OpenStreetMap.</div>')
     m.get_root().html.add_child(folium.Element(aviso))
     folium.LayerControl(collapsed=False).add_to(m)
     la, lo = p["lat_suave"], p["lon_suave"]

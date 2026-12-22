@@ -43,8 +43,15 @@ def segmentar(silver: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
         lat = sub["lat_suave"].to_numpy()
         lon = sub["lon_suave"].to_numpy()
         t = sub["t"].to_numpy()
+        vel = sub["velocidade_kmh"].to_numpy() if "velocidade_kmh" in sub else np.zeros(len(sub))
         estado = np.full(len(sub), -1)           # -1 = em movimento
         for k, (a, b) in enumerate(stay_points(lat, lon, t)):
+            # o raio da parada (120 m) engole a chegada e a saída; a parada fica só com o
+            # trecho parado, e a frenagem de chegada e a arrancada de saída voltam para a viagem
+            while a < b and vel[a] > 3:
+                a += 1
+            while b > a and vel[b] > 3:
+                b -= 1
             estado[a:b + 1] = k
             paradas_rows.append({
                 "parada_id": f"{veic}-P{k:04d}", "veiculo_id": veic,

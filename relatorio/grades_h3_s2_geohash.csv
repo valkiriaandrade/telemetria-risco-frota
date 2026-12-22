@@ -1,7 +1,7 @@
 grade,resolucao,celulas_com_freada,area_media_km2,variacao_area_pct,vizinhos,distancia_aos_vizinhos,freadas_na_celula_top,hotspots_no_top10
-h3,9,108,0.1063,0.04,6,iguais,18,4
-s2,15,119,0.0651,0.08,8,lado ≠ diagonal,15,4
-geohash,6,71,0.6839,0.02,8,lado ≠ diagonal,33,2
-h3,10,145,0.0152,0.04,6,iguais,6,4
-s2,16,140,0.0163,0.08,8,lado ≠ diagonal,7,4
-geohash,7,131,0.0214,0.02,8,lado ≠ diagonal,11,4
+h3,9,70,0.1063,0.02,6,iguais,46,4
+s2,15,83,0.0651,0.04,8,lado ≠ diagonal,32,4
+geohash,6,31,0.6838,0.01,8,lado ≠ diagonal,101,2
+h3,10,121,0.0152,0.02,6,iguais,21,4
+s2,16,118,0.0163,0.03,8,lado ≠ diagonal,21,4
+geohash,7,108,0.0214,0.01,8,lado ≠ diagonal,24,4

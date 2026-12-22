@@ -5,7 +5,8 @@ Cercas eletrônicas (geofences) com GeoPandas + Shapely, e exportação geoespac
    as paradas já agrupadas pelo DBSCAN (anomalias.agrupar_paradas) dizem onde cada veículo
    passa mais tempo parado. O local com mais horas de parada é a base. A cerca é o
    polígono convexo dessas paradas com um buffer de 150 m (em metros, no SIRGAS 2000 / UTM 23S).
-2) Alerta "saida_da_base_madrugada": o veículo cruza a cerca de dentro para fora entre 0h e 5h.
+2) Alerta "saida_da_base_madrugada": o veículo estava estacionado na base (10 min ou mais dentro
+   da cerca) e cruza a cerca de dentro para fora entre 0h e 5h.
    O teste ponto-no-polígono é um spatial join (geopandas.sjoin). Pega roubo a partir do pátio
    e uso indevido do veículo de madrugada, e é uma regra que a central entende na hora.
 3) Exportação: cercas, zonas de risco H3 e pontos críticos num GeoPackage (abre no QGIS) e em
@@ -23,6 +24,7 @@ from .config import FUSO_LOCAL
 CRS_METRICO = "EPSG:31983"
 BUFFER_BASE_M = 150.0
 HORA_INI, HORA_FIM = 0, 5
+MIN_NA_BASE_S = 600
 
 
 def cercas_de_base(paradas: pd.DataFrame):
@@ -55,7 +57,24 @@ def alertas_de_cerca(pontos: pd.DataFrame, cercas) -> pd.DataFrame:
     na_base = np.zeros(len(p), bool)
     na_base[dentro.index[dentro["veiculo_id_right"].notna()].unique()] = True
     mesmo = np.r_[False, p["veiculo_id"].to_numpy()[1:] == p["veiculo_id"].to_numpy()[:-1]]
+    # um ou dois pontos fora entre pontos dentro é salto de GPS, não saída
+    fora = ~na_base
+    for k in (1, 2):
+        volta = np.r_[na_base[k:], np.zeros(k, bool)] & np.r_[mesmo[k:], np.zeros(k, bool)]
+        antes = np.r_[False, na_base[:-1]] & mesmo
+        if k == 1:
+            na_base = na_base | (fora & antes & volta)
+        else:
+            seguinte_fora = np.r_[~na_base[1:], False] & np.r_[mesmo[1:], False]
+            dois = fora & antes & seguinte_fora & volta
+            na_base = na_base | dois | np.r_[False, dois[:-1]]
     saiu = mesmo & np.r_[False, na_base[:-1]] & ~na_base
+    # só conta a saída de quem estava estacionado na base (>= MIN_NA_BASE_S dentro da cerca);
+    # passar de carro pela cerca durante uma entrega noturna não é "saída da base"
+    t = p["t"].to_numpy()
+    inicio_dentro = na_base & ~(mesmo & np.r_[False, na_base[:-1]])
+    t_entrou = pd.Series(np.where(inicio_dentro, t, np.nan)).ffill().to_numpy()
+    saiu &= np.r_[False, (t - t_entrou)[:-1] >= MIN_NA_BASE_S]
     hora = p["ts"].dt.tz_convert(FUSO_LOCAL).dt.hour
     flag = saiu & (hora >= HORA_INI).to_numpy() & (hora < HORA_FIM).to_numpy()
     out = p.loc[flag, ["veiculo_id", "ts", "lat_suave", "lon_suave"]].rename(

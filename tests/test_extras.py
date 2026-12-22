@@ -54,19 +54,24 @@ def test_grades_h3_s2_geohash():
 
 def test_cerca_alerta_so_de_madrugada():
     from telemetria.cercas import alertas_de_cerca, cercas_de_base
+    from telemetria.geo import segundos_epoca
     base_lat, base_lon = -23.60, -46.60
     paradas = pd.DataFrame({"veiculo_id": "V1", "local_cluster": 0, "duracao_min": [600, 500, 400],
                             "lat": base_lat + np.array([0, 1e-4, -1e-4]), "lon": base_lon + np.array([0, 1e-4, 0])})
     cercas = cercas_de_base(paradas)
     assert cercas.crs.to_epsg() == 31983 and cercas.geometry.iloc[0].area > 5e4    # buffer de 150 m
 
-    def saida(hora_local):
-        lat = base_lat + np.linspace(0, 0.01, 30)                                  # sai andando para o norte
-        ts = pd.date_range(f"2026-11-10 {hora_local + 3:02d}:00", periods=30, freq="10s", tz="UTC")
-        return pd.DataFrame({"veiculo_id": "V1", "t": ts.astype("int64") // 10**9, "ts": ts,
+    def saida(hora_local, parado_min=30):
+        # estacionado na base (com um salto de GPS para fora no meio) e depois sai para o norte
+        n_par = parado_min * 6
+        lat = np.r_[np.full(n_par, base_lat), base_lat + np.linspace(0, 0.01, 30)]
+        lat[n_par // 2] += 0.01
+        ts = pd.date_range(f"2026-11-10 {hora_local + 3:02d}:00", periods=len(lat), freq="10s", tz="UTC")
+        return pd.DataFrame({"veiculo_id": "V1", "t": segundos_epoca(pd.Series(ts)), "ts": ts,
                              "lat_suave": lat, "lon_suave": base_lon})
-    assert len(alertas_de_cerca(saida(2), cercas)) == 1
+    assert len(alertas_de_cerca(saida(2), cercas)) == 1          # o salto de GPS não conta como saída
     assert len(alertas_de_cerca(saida(10), cercas)) == 0
+    assert len(alertas_de_cerca(saida(2, parado_min=1), cercas)) == 0   # só passou pela base
 
 
 @pytest.fixture
@@ -255,3 +260,38 @@ def test_modelo_recusa_carteira_sem_sinistros():
     cart = sinistros.carteira_sintetica(frota, n=500).assign(n_sinistros=0, custo=0.0)
     with pytest.raises(ValueError, match="sinistro"):
         sinistros.ModeloSinistros().ajustar(cart)
+
+
+def test_rota_osm_segue_as_ruas_e_marca_cruzamentos():
+    """A rota do simulador sai do grafo real: cada vértice está em cima de uma via do OSM."""
+    import shapely
+    from telemetria.malha_osm import padrao
+    m = padrao()
+    cruz = m.cruzamentos()
+    a, b = cruz[0], cruz[len(cruz) // 2]
+    nos, xy, lim, cz = m.rota(a, b)
+    assert nos[0] == a and nos[-1] == b
+    assert len(lim) == len(xy) - 1 and len(cz) == len(xy)
+    assert np.allclose(xy[0], m.no_xy(a)) and np.allclose(xy[-1], m.no_xy(b))
+    d = shapely.distance(shapely.points(xy[:, 0], xy[:, 1])[:, None], m.geom[None, :]).min(axis=1)
+    assert d.max() < 0.01                                      # vértices sobre as vias
+    assert cz.sum() > 0 and not cz[0] and not cz[-1]
+    assert set(np.unique(lim)) <= set(m.lim)
+
+
+def test_hmm_osm_acerta_o_limite_com_ruido_de_gps():
+    """Pontos com 6 m de ruído numa rota real: o HMM recupera o limite de quase todos."""
+    from telemetria.malha_osm import padrao
+    m = padrao()
+    rng = np.random.default_rng(3)
+    cruz = m.cruzamentos()
+    _, xy, lim, _ = m.rota(cruz[10], cruz[-10])
+    seg = np.hypot(*np.diff(xy, axis=0).T)
+    cum = np.r_[0, np.cumsum(seg)]
+    s = np.arange(0, cum[-1], 25.0)
+    k = np.clip(np.searchsorted(cum, s, side="right") - 1, 0, len(seg) - 1)
+    pos = xy[k] + (xy[k + 1] - xy[k]) * ((s - cum[k]) / seg[k])[:, None]
+    ruido = pos + rng.normal(0, 6, pos.shape)
+    lat, lon = metros_para_latlon(ruido[:, 0], ruido[:, 1], m.lat0, m.lon0)
+    lim_hmm, _, _ = m.map_matching_hmm(lat, lon, np.zeros(len(s)))
+    assert np.mean(lim_hmm == lim[k]) > 0.95
