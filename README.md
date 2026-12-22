@@ -36,13 +36,13 @@ Como a simulação tem gabarito, cada etapa foi medida:
 
 | Tema | Onde |
 |---|---|
-| Python, POO, testes | `telemetria/` (dataclasses `Limiares`, `Malha`, `Motorista`), `tests/` com **30 testes** (pytest) |
+| Python, POO, testes | `telemetria/` (dataclasses `Limiares`, `Malha`, `Motorista`), `tests/` com **32 testes** (pytest) |
 | APIs | extração com retry/backoff em `extracao.py` contra a API do fornecedor (`fonte_api.py`); API de consumo em `api.py` (FastAPI) |
 | ETL e camadas | raw → bronze → silver → gold (`ingestao.py`, `limpeza.py`, `viagens.py`, `eventos.py`, ...), carga **incremental** e idempotente |
 | Parquet | bronze particionada por data; silver e gold em Parquet; leitura com DuckDB e ClickHouse |
 | Filtros de ruído de GPS | regras (`limpeza.py`) + **filtro de Kalman com suavizador RTS** (`kalman.py`) |
 | Viagens, paradas, distâncias, velocidades | stay points (`viagens.py`), haversine e velocidade implícita (`geo.py`) |
-| Map matching / OSM / OSRM | HMM + Viterbi na grade (`malha.py`) e no **grafo real do OpenStreetMap** (`osm.py`, GeoPandas + networkx); cliente OSRM `/match` (`osrm.py`) e OSRM no `docker-compose.yml` |
+| Map matching / OSM / OSRM / Valhalla | HMM + Viterbi na grade (`malha.py`) e no **grafo real do OpenStreetMap** (`osm.py`, GeoPandas + networkx); cliente OSRM `/match` (`osrm.py`), cliente Valhalla `/trace_attributes` com limite de velocidade por trecho (`valhalla.py`), os dois no `docker-compose.yml` |
 | H3 / S2 / Geohash | zonas H3 com bayesiano empírico (`zonas.py`); comparação **H3 x S2 x Geohash** (`grades.py`) |
 | GeoPandas / Shapely | vias do OSM como GeoDataFrame em SIRGAS 2000 / UTM 23S, **cercas eletrônicas** com `sjoin` e buffers, STRtree, exportação **GeoPackage/GeoJSON** (`cercas.py`, `osm.py`) |
 | Mapas de eventos e zonas de risco | `mapas.py`: mapa folium com camadas + 12 figuras |
@@ -51,7 +51,7 @@ Como a simulação tem gabarito, cada etapa foi medida:
 | Scores de risco | `score.py` (comportamento + exposição, com encolhimento bayesiano) |
 | DuckDB | `sql/consultas_duckdb.sql`, `api.py` |
 | ClickHouse | `clickhouse/schema.sql` (MergeTree, partição mensal, `geoToH3` materializado, materialized view com `AggregatingMergeTree`, TTL) e `clickhouse/consultas.sql`, testados com **chdb** |
-| Docker | `Dockerfile` e `docker-compose.yml` (API, API do fornecedor, ClickHouse, OSRM) |
+| Docker | `Dockerfile` e `docker-compose.yml` (API, API do fornecedor, ClickHouse, OSRM, Valhalla) |
 | Orquestração e CI | DAG do Airflow (`orquestracao/dag_telemetria.py`) e GitHub Actions (`.github/workflows/ci.yml`) |
 | LGPD | pseudonimização HMAC, cofre fora do lake, k-anonimato nas zonas, TTL no ClickHouse |
 
@@ -63,7 +63,7 @@ python -m venv .venv
 pip install -r requirements.txt
 
 python -m telemetria.pipeline      # simula, extrai, processa, valida e gera o relatório (~2 min)
-python -m pytest -q                # 30 testes
+python -m pytest -q                # 32 testes
 python -m telemetria.pipeline --sem-simular --incremental   # reprocessa só o que chegou de novo
 python -m telemetria.consultas     # consultas SQL (DuckDB) direto nos Parquet
 python -m telemetria.clickhouse_carga   # esquema + consultas no ClickHouse embarcado (chdb; no Windows, ver abaixo)
@@ -74,6 +74,8 @@ uvicorn telemetria.api:app         # API em http://127.0.0.1:8000/docs
 Com Docker: `docker compose up --build` sobe a API, a API do fornecedor e o ClickHouse
 (`python -m telemetria.clickhouse_carga --host localhost` carrega o banco). O OSRM precisa preparar o
 grafo do Sudeste uma vez: `docker compose --profile preparo run --rm osrm-preparo` (baixa ~1 GB do Geofabrik).
+O Valhalla não sobe por padrão: `docker compose --profile valhalla up valhalla` (ou `make valhalla`); na primeira
+vez ele baixa o mesmo recorte do Sudeste e constrói os tiles em `data/valhalla/`, o que demora.
 
 No Windows (o `chdb` não tem wheel para Windows), o serviço `dev` é um ambiente Linux com tudo instalado
 e o projeto montado em `/app`:
@@ -114,7 +116,7 @@ e usa também os pontos seguintes. Resultado no gabarito: erro de 5,2 m (bruto),
 num raio de 120 m por pelo menos 5 min. Semáforo e trânsito não viram parada. Lacuna de sinal maior
 que 30 min encerra a viagem. A ignição não entra na regra (nem todo rastreador envia) e serve de conferência.
 
-**5. Map matching (`malha.py`, `osm.py`, `osrm.py`).** Para saber o limite de velocidade é preciso saber
+**5. Map matching (`malha.py`, `osm.py`, `osrm.py`, `valhalla.py`).** Para saber o limite de velocidade é preciso saber
 em que via o carro está. O método é um **HMM com Viterbi** (Newson & Krumm, 2009): os estados ocultos
 são as vias candidatas; a emissão diz que o GPS cai perto da via certa; a transição diz que a distância
 pela rua entre dois pontos deve ser parecida com a distância em linha reta. O Viterbi escolhe a sequência
@@ -125,6 +127,11 @@ mais provável da viagem inteira, em vez de decidir ponto a ponto.
   98% e a via certa de 89% para 94%; com GPS ruim de cânion urbano (15 m), o limite certo sobe de 80% para 88%.
   O erro que sobra está em avenidas de pista dupla, porque o grafo aqui ignora a mão de direção.
   Em produção, o OSRM (`osrm.py` + `docker-compose.yml`) faz o mesmo HMM com o grafo completo.
+- **OSRM x Valhalla.** Os dois fazem o HMM em C++ sobre o grafo completo do OSM (com mão de direção). O OSRM
+  é mais rápido e devolve a posição casada e o nome da via. O Valhalla (`/trace_attributes`) devolve, para
+  cada trecho casado, o limite de velocidade e a classe da via, que é exatamente o que o score de excesso
+  de velocidade precisa. Quando o OSM não tem o limite, `valhalla.py` usa o padrão da classe de via
+  (`LIMITE_PADRAO` de `osm.py`) e marca a origem do valor (`limite_origem`).
 - As ruas vêm do tema *transportation* da Overture Maps, que é derivado do OSM e fica em GeoParquet no S3:
   o código lê só os *row groups* cuja bbox cruza o bairro (2 MB em vez do planeta). Também dá para baixar
   direto do OSM com osmnx (`osm.baixar_osmnx`). Limite de velocidade: tag `maxspeed` do OSM (20% das vias)
@@ -214,8 +221,8 @@ seguro porque cada etapa é idempotente. O GitHub Actions roda os testes e o pip
   os limiares devem ser ajustados com o histórico de ocorrências confirmadas.
 - **Escala.** Pandas aqui; com 230 mil veículos transmitindo, o mesmo desenho vai para processamento por
   partição (data/veículo) em Spark ou Polars, ClickHouse como armazenamento analítico e alertas em streaming.
-- **O DAG do Airflow e o OSRM não rodam no CI** (precisam de servidor e do grafo do OSM); o cliente OSRM é
-  testado com resposta gravada.
+- **O DAG do Airflow, o OSRM e o Valhalla não rodam no CI** (precisam de servidor e do grafo do OSM); os
+  clientes OSRM e Valhalla são testados com respostas gravadas.
 
 ## Privacidade (LGPD)
 
@@ -230,11 +237,11 @@ seguro porque cada etapa é idempotente. O GitHub Actions roda os testes e o pip
 ```
 telemetria/      simulador, fonte_api, extracao, ingestao, limpeza, kalman, viagens, malha, eventos,
                  zonas, grades, agrupamentos, anomalias, cercas, score, seguranca, osm, osrm,
-                 clickhouse_carga, avaliacao, mapas, api, pipeline, config
+                 valhalla, clickhouse_carga, avaliacao, mapas, api, pipeline, config
 clickhouse/      esquema (MergeTree, materialized view) e consultas
 sql/             consultas DuckDB
 orquestracao/    DAG do Airflow
-tests/           30 testes (unidade, ponta a ponta, API, extração, incremental, ClickHouse, OSRM)
+tests/           32 testes (unidade, ponta a ponta, API, extração, incremental, ClickHouse, OSRM, Valhalla)
 data/osm/        vias do Ipiranga (OpenStreetMap via Overture, ODbL)
 data/gold/       tabelas finais (Parquet) e camadas geográficas (GeoPackage, GeoJSON)
 relatorio/       mapa, figuras e métricas geradas

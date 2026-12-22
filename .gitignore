@@ -10,6 +10,7 @@ data/gabarito/
 data/fonte_rastreador/
 data/estado/
 data/osrm/
+data/valhalla/
 
 # Mapa interativo (~3 MB): gerado pelo pipeline
 relatorio/mapa_zonas_risco.html

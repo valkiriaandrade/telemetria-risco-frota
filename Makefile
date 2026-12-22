@@ -1,5 +1,5 @@
 # Atalhos (Linux/macOS/WSL). No Windows sem make, rode os comandos da direita.
-.PHONY: instalar pipeline incremental testes api fornecedor clickhouse osm docker
+.PHONY: instalar pipeline incremental testes api fornecedor clickhouse osm docker valhalla
 
 instalar:      ; python -m pip install -r requirements.txt
 pipeline:      ; python -m telemetria.pipeline
@@ -10,3 +10,4 @@ fornecedor:    ; uvicorn telemetria.fonte_api:app --port 9000
 clickhouse:    ; python -m telemetria.clickhouse_carga
 osm:           ; python -m telemetria.osm
 docker:        ; docker compose up --build
+valhalla:      ; docker compose --profile valhalla up valhalla
