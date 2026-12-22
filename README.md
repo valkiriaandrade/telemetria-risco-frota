@@ -4,7 +4,7 @@ Pipeline de ponta a ponta em Python para dados de rastreadores veiculares: extra
 rastreador, limpa o ruído do GPS (regras + filtro de Kalman), reconstrói viagens e paradas, casa o
 trajeto com as vias (map matching por HMM, inclusive nas ruas reais do OpenStreetMap), mede o
 comportamento ao volante, mapeia zonas de risco em hexágonos H3, encontra pontos críticos com
-DBSCAN/HDBSCAN, gera um score de risco por motorista e dispara alertas de possível roubo ou furto
+DBSCAN/HDBSCAN, gera um score de risco por motorista (validado com GLMs de sinistro) e dispara alertas de possível roubo ou furto
 (guincho, bloqueador de sinal e saída da cerca eletrônica de madrugada). Tudo validado contra um gabarito.
 
 ```
@@ -30,13 +30,14 @@ Como a simulação tem gabarito, cada etapa foi medida:
 | Score de risco x agressividade real | correlação de Spearman 0,92 |
 | Roubos simulados (3 por guincho, 3 com bloqueador) | 6 de 6 detectados pelas regras de sinal; guincho em ~10 s; bloqueador em 4 min |
 | Cerca eletrônica da base (saída entre 0h e 5h) | 6 de 6 roubos e 4 de 4 usos indevidos, **nenhum alarme falso** |
-| Uso indevido de madrugada (8 viagens) | 4 marcadas pelo Isolation Forest; as 8 entre as 38 mais suspeitas de 784 |
+| Uso indevido de madrugada (8 viagens) | 5 marcadas pelo Isolation Forest; as 8 entre as 31 mais suspeitas de 784 |
+| Sinistros: GLM Poisson numa carteira sintética de 20 mil veículos-ano | efeitos recuperados (freadas: razão de taxas 1,37 por desvio-padrão, verdade 1,35; elasticidade da km 0,67, verdade 0,70); com os pesos certos o score atinge 98% do Gini possível; quando a verdade discorda dos pesos, o score cai para 76% e o GLM fica em ~100% |
 
 ## Tecnologias x onde estão no código
 
 | Tema | Onde |
 |---|---|
-| Python, POO, testes | `telemetria/` (dataclasses `Limiares`, `Malha`, `Motorista`), `tests/` com **32 testes** (pytest) |
+| Python, POO, testes | `telemetria/` (dataclasses `Limiares`, `Malha`, `Motorista`), `tests/` com **33 testes** (pytest) |
 | APIs | extração com retry/backoff em `extracao.py` contra a API do fornecedor (`fonte_api.py`); API de consumo em `api.py` (FastAPI) |
 | ETL e camadas | raw → bronze → silver → gold (`ingestao.py`, `limpeza.py`, `viagens.py`, `eventos.py`, ...), carga **incremental** e idempotente |
 | Parquet | bronze particionada por data; silver e gold em Parquet; leitura com DuckDB e ClickHouse |
@@ -45,10 +46,11 @@ Como a simulação tem gabarito, cada etapa foi medida:
 | Map matching / OSM / OSRM / Valhalla | HMM + Viterbi na grade (`malha.py`) e no **grafo real do OpenStreetMap** (`osm.py`, GeoPandas + networkx); cliente OSRM `/match` (`osrm.py`), cliente Valhalla `/trace_attributes` com limite de velocidade por trecho (`valhalla.py`), os dois no `docker-compose.yml` |
 | H3 / S2 / Geohash | zonas H3 com bayesiano empírico (`zonas.py`); comparação **H3 x S2 x Geohash** (`grades.py`) |
 | GeoPandas / Shapely | vias do OSM como GeoDataFrame em SIRGAS 2000 / UTM 23S, **cercas eletrônicas** com `sjoin` e buffers, STRtree, exportação **GeoPackage/GeoJSON** (`cercas.py`, `osm.py`) |
-| Mapas de eventos e zonas de risco | `mapas.py`: mapa folium com camadas + 12 figuras |
+| Mapas de eventos e zonas de risco | `mapas.py`: mapa folium com camadas + 13 figuras |
 | Anomalias | Isolation Forest (`anomalias.py`), alertas de roubo (`seguranca.py`), cercas (`cercas.py`) |
 | DBSCAN / HDBSCAN | pontos críticos e locais habituais de parada (`agrupamentos.py`, `anomalias.py`) |
 | Scores de risco | `score.py` (comportamento + exposição, com encolhimento bayesiano) |
+| GLM / atuária | frequência Poisson, severidade Gama e prêmio puro Tweedie, Gini e lift por decil (`sinistros.py`, scikit-learn) |
 | DuckDB | `sql/consultas_duckdb.sql`, `api.py` |
 | ClickHouse | `clickhouse/schema.sql` (MergeTree, partição mensal, `geoToH3` materializado, materialized view com `AggregatingMergeTree`, TTL) e `clickhouse/consultas.sql`, testados com **chdb** |
 | Docker | `Dockerfile` e `docker-compose.yml` (API, API do fornecedor, ClickHouse, OSRM, Valhalla) |
@@ -63,7 +65,7 @@ python -m venv .venv
 pip install -r requirements.txt
 
 python -m telemetria.pipeline      # simula, extrai, processa, valida e gera o relatório (~2 min)
-python -m pytest -q                # 32 testes
+python -m pytest -q                # 33 testes
 python -m telemetria.pipeline --sem-simular --incremental   # reprocessa só o que chegou de novo
 python -m telemetria.consultas     # consultas SQL (DuckDB) direto nos Parquet
 python -m telemetria.clickhouse_carga   # esquema + consultas no ClickHouse embarcado (chdb; no Windows, ver abaixo)
@@ -169,7 +171,7 @@ tem saltos de escala grandes (×32 por nível) e vizinhos com prefixos diferente
 bruscos (eps = 120 m, escolhido no joelho do gráfico de k-distância) e HDBSCAN para comparação.
 O H3 diz *qual a taxa de cada pedaço fixo do mapa*; o DBSCAN diz *onde os eventos se amontoam*, com o
 formato real. O DBSCAN deu 7 pontos críticos compactos e achou os 4 cruzamentos do gabarito; o HDBSCAN
-deu 22 clusters e "escorreu" ao longo das avenidas. DBSCAN também agrupa as **paradas** em locais
+deu 29 clusters e "escorreu" ao longo das avenidas. DBSCAN também agrupa as **paradas** em locais
 habituais (depósitos, clientes).
 
 **9. Viagens anômalas (`anomalias.py`).** Isolation Forest (não supervisionado) com atributos da
@@ -185,6 +187,27 @@ bloqueador, porque a saída acontece antes de o sinal cair) e as 4 saídas de us
 **11. Score de risco (`score.py`).** 75% comportamento (frenagens e arrancadas por 100 km, % do tempo
 acima do limite) e 25% exposição (% de km à noite, % de km em zonas de risco). Cada indicador vira
 percentil dentro da frota; as taxas passam por encolhimento bayesiano antes. Saída de 0 a 100.
+
+**11b. Validação com sinistros (`sinistros.py`).** O score só vale se quem tem score alto sinistra mais.
+Sinistro é raro (da ordem de 1 a cada 10 veículos por ano) e a frota simulada tem 15 veículos em 10 dias:
+não há sinistro para modelar. Então o pipeline monta uma **carteira sintética de 20 mil veículos-ano**
+com os indicadores na distribuição medida na frota (médias, dispersões e correlações em escala log) e
+sinistros gerados por um processo conhecido, com ruído entre o que a telemetria mede e o comportamento
+real. Em cima dela, três GLMs com ligação log (scikit-learn):
+- **frequência**: nº de sinistros ~ Poisson, com os indicadores padronizados e log(km/ano) como variáveis.
+  `exp(coeficiente)` é a razão de taxas: freadas +1 desvio-padrão → 1,37x mais sinistros (verdade 1,35x).
+  A elasticidade da km saiu 0,67 (verdade 0,70): dobrar a km não dobra o risco;
+- **severidade**: custo médio por sinistro ~ Gama, só nas apólices com sinistro, com peso = nº de sinistros;
+- **prêmio puro**: custo total ~ Tweedie (p = 1,5), que junta a massa de zeros e a cauda do custo num modelo só.
+
+A comparação com o score é feita por km (o score não usa a km) e no conjunto de teste (30%), com o Gini
+da curva de Lorenz em relação ao Gini da própria verdade. No cenário principal os efeitos verdadeiros
+foram escolhidos parecidos com os pesos do score, e o score atinge 98% do Gini possível (GLM: 96%).
+No cenário em que a verdade discorda dos pesos (noite e zonas de risco pesam mais que freadas), o score
+cai para 76% e o GLM fica em ~100%, porque aprende os pesos com os sinistros. Conclusão honesta: isso
+valida o **método**, não os pesos; com sinistros reais basta trocar a carteira sintética pela tabela de
+apólices x sinistros. Saídas: `data/gold/sinistro_esperado_motoristas.parquet` (frequência, custo médio
+e prêmio puro esperados por motorista da frota) e a figura 12.
 
 **12. Alertas de segurança (`seguranca.py`).** Movimento com ignição desligada (guincho/prancha);
 silêncio em movimento por 200 s (possível bloqueador de sinal); reaparecimento a mais de 1 km de onde
@@ -215,8 +238,9 @@ seguro porque cada etapa é idempotente. O GitHub Actions roda os testes e o pip
   acelerômetro (10–100 Hz) resolvem; o pipeline aceita o evento vindo do dispositivo. Os limiares da
   regra de frenagem dividida foram calibrados no simulador e precisam ser validados com eventos
   confirmados por acelerômetro.
-- **O score precisa ser validado contra sinistros reais** (frequência e severidade). Próximo passo:
-  GLM Poisson/Tweedie de frequência de sinistro com os indicadores como variáveis.
+- **Os sinistros são simulados.** A etapa 11b mostra que o método funciona e que o GLM recupera os
+  efeitos, mas os pesos do score só podem ser calibrados com sinistros reais (frequência e severidade)
+  e com variáveis que a telemetria não vê (idade do veículo, tipo de uso, região de pernoite).
 - **Alertas de roubo** em dados reais terão mais falso positivo (garagem subterrânea, área de sombra);
   os limiares devem ser ajustados com o histórico de ocorrências confirmadas.
 - **Escala.** Pandas aqui; com 230 mil veículos transmitindo, o mesmo desenho vai para processamento por
@@ -236,12 +260,12 @@ seguro porque cada etapa é idempotente. O GitHub Actions roda os testes e o pip
 
 ```
 telemetria/      simulador, fonte_api, extracao, ingestao, limpeza, kalman, viagens, malha, eventos,
-                 zonas, grades, agrupamentos, anomalias, cercas, score, seguranca, osm, osrm,
+                 zonas, grades, agrupamentos, anomalias, cercas, score, sinistros, seguranca, osm, osrm,
                  valhalla, clickhouse_carga, avaliacao, mapas, api, pipeline, config
 clickhouse/      esquema (MergeTree, materialized view) e consultas
 sql/             consultas DuckDB
 orquestracao/    DAG do Airflow
-tests/           32 testes (unidade, ponta a ponta, API, extração, incremental, ClickHouse, OSRM, Valhalla)
+tests/           33 testes (unidade, ponta a ponta, API, extração, incremental, ClickHouse, OSRM, Valhalla, GLM)
 data/osm/        vias do Ipiranga (OpenStreetMap via Overture, ODbL)
 data/gold/       tabelas finais (Parquet) e camadas geográficas (GeoPackage, GeoJSON)
 relatorio/       mapa, figuras e métricas geradas

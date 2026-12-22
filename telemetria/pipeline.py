@@ -24,7 +24,7 @@ import time
 import pandas as pd
 
 from . import (agrupamentos, anomalias, avaliacao, cercas, eventos, extracao, grades, ingestao, limpeza, score,
-               seguranca, viagens, zonas)
+               seguranca, sinistros, viagens, zonas)
 from .config import GOLD, RELATORIO, SILVER, DADOS
 from .simulador import simular
 
@@ -127,12 +127,18 @@ def rodar(n_veiculos=15, n_dias=10, seed=42, simular_dados=True, gerar_mapas=Tru
     with _etapa("score de risco por motorista"):
         tab_score = score.score_motoristas(tab_viagens, km_zona)
 
+    with _etapa("sinistros: GLM Poisson, Gama e Tweedie (carteira sintética)"):
+        dias_obs = max(1, pd.to_datetime(tab_viagens["inicio"]).dt.date.nunique())
+        res_sin, tab_sin, decis_sin, coef_sin = sinistros.avaliar(tab_score, n_dias=dias_obs)
+        res_sin["coeficientes"] = coef_sin.to_dict(orient="records")
+
     with _etapa("gravação da camada gold"):
         tab_anom.to_parquet(GOLD / "viagens.parquet", index=False)
         paradas.to_parquet(GOLD / "paradas.parquet", index=False)
         ev.to_parquet(GOLD / "eventos.parquet", index=False)
         tab_zonas.to_parquet(GOLD / "zonas_h3.parquet", index=False)
         tab_score.to_parquet(GOLD / "score_motoristas.parquet", index=False)
+        tab_sin.to_parquet(GOLD / "sinistro_esperado_motoristas.parquet", index=False)
         tab_alertas.to_parquet(GOLD / "alertas_seguranca.parquet", index=False)
         tab_clusters.to_parquet(GOLD / "pontos_criticos.parquet", index=False)
         tab_ocorr.to_parquet(GOLD / "ocorrencias_seguranca.parquet", index=False)
@@ -171,6 +177,7 @@ def rodar(n_veiculos=15, n_dias=10, seed=42, simular_dados=True, gerar_mapas=Tru
                           "alertas_seguranca": len(tab_alertas),
                           "ocorrencias_seguranca": len(tab_ocorr), "cercas": len(tab_cercas),
                           "alertas_cerca": len(tab_alertas_cerca)},
+                 "sinistros": res_sin,
                  "extras": extras}
 
     if gab is None:
@@ -184,6 +191,7 @@ def rodar(n_veiculos=15, n_dias=10, seed=42, simular_dados=True, gerar_mapas=Tru
                                                       tab_clusters)
             resultado["validacao"]["posicao_e_vias"] = avaliacao.avaliar_posicao_e_vias(gab, pontos, p_viagem)
             resultado["validacao"]["cercas"] = avaliacao.avaliar_cercas(gab, tab_alertas_cerca)
+            resultado["validacao"]["score"].update(avaliacao.avaliar_glm_sinistros(gab, tab_sin))
 
     (RELATORIO / "resultado.json").write_text(json.dumps(resultado, indent=2, ensure_ascii=False,
                                                          default=str), encoding="utf-8")
@@ -194,6 +202,7 @@ def rodar(n_veiculos=15, n_dias=10, seed=42, simular_dados=True, gerar_mapas=Tru
                              pontos, ev_db, ev_hdb, kdist, cercas=tab_cercas, alertas_cerca=tab_alertas_cerca,
                              osm_pts=osm_pts,
                              val_suavizacao=resultado.get("validacao", {}).get("posicao_e_vias", {}).get("suavizacao_gps"))
+            sinistros.figura(decis_sin, coef_sin, res_sin, mapas.FIG / "12_glm_sinistros.png")
     return resultado
 
 

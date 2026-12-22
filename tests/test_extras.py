@@ -1,4 +1,4 @@
-"""Kalman, map matching HMM, H3 x S2 x Geohash, cercas, extração com retry, ingestão incremental, OSRM."""
+"""Kalman, map matching HMM, H3 x S2 x Geohash, cercas, extração com retry, ingestão incremental, OSRM, GLM de sinistros."""
 import importlib.util
 import json
 
@@ -197,3 +197,21 @@ def test_schema_clickhouse_valido():
         assert int(dados["p"]) == 2 and int(dados["v"]) == 2
     finally:
         s.close()
+
+
+def test_glm_sinistros_recupera_efeitos_e_supera_score_quando_pesos_erram():
+    from telemetria import sinistros
+    from telemetria.score import pontuar
+    rng = np.random.default_rng(1)
+    frota = pontuar(pd.DataFrame({
+        "motorista_id": [f"D{i}" for i in range(15)], "km": rng.uniform(250, 500, 15),
+        "freadas_100km": rng.lognormal(1.1, 0.5, 15), "arrancadas_100km": rng.lognormal(0.5, 0.5, 15),
+        "pct_tempo_excesso": rng.lognormal(1.5, 0.4, 15), "pct_km_noturno": rng.lognormal(2.0, 0.4, 15),
+        "pct_km_zona_risco": rng.lognormal(2.9, 0.15, 15)}))
+    r, mot, decis, coef = sinistros.avaliar(frota)
+    beta = coef.set_index("variavel")["beta_freq_glm"]
+    assert abs(beta["freadas_100km"] - 0.30) < 0.10 and abs(beta["log_km_ano"] - 0.70) < 0.15
+    assert decis["glm"].iloc[-1] > 2 * decis["glm"].iloc[0]           # decil 10 sinistra muito mais que o 1
+    alt = r["cenario_verdade_diferente_dos_pesos"]["pct_do_gini_possivel"]
+    assert alt["glm"] > alt["score_heuristico"] + 5                    # GLM aprende os pesos; o score não
+    assert len(mot) == 15 and (mot["premio_tweedie"] > 0).all()

@@ -23,6 +23,17 @@ def _encolher(eventos, km, k=KM_CREDIBILIDADE):
     return 100 * (eventos + k * taxa_frota) / (km + k)
 
 
+def pontuar(g: pd.DataFrame) -> pd.DataFrame:
+    """Percentis dos indicadores -> subíndices -> score 0-100 (usado também na validação com sinistros)."""
+    g = g.copy()
+    pct = lambda c: g[c].rank(pct=True)
+    g["sub_comportamento"] = sum(w * pct(c) for c, w in PESOS_COMPORTAMENTO.items())
+    g["sub_exposicao"] = sum(w * pct(c) for c, w in PESOS_EXPOSICAO.items())
+    g["score_risco"] = (100 * (PESO_COMPORTAMENTO * g["sub_comportamento"]
+                               + (1 - PESO_COMPORTAMENTO) * g["sub_exposicao"])).round(1)
+    return g
+
+
 def score_motoristas(viagens: pd.DataFrame, km_zona: pd.Series) -> pd.DataFrame:
     g = viagens.groupby("motorista_id").agg(
         viagens=("viagem_id", "count"), km=("km", "sum"),
@@ -35,11 +46,7 @@ def score_motoristas(viagens: pd.DataFrame, km_zona: pd.Series) -> pd.DataFrame:
     g["pct_km_noturno"] = 100 * g["km_noturno"] / g["km"]
     g["pct_km_zona_risco"] = 100 * km_zona.reindex(g.index).fillna(0) / g["km"]
 
-    pct = lambda c: g[c].rank(pct=True)
-    g["sub_comportamento"] = sum(w * pct(c) for c, w in PESOS_COMPORTAMENTO.items())
-    g["sub_exposicao"] = sum(w * pct(c) for c, w in PESOS_EXPOSICAO.items())
-    g["score_risco"] = (100 * (PESO_COMPORTAMENTO * g["sub_comportamento"]
-                               + (1 - PESO_COMPORTAMENTO) * g["sub_exposicao"])).round(1)
+    g = pontuar(g)
     g["faixa"] = pd.cut(g["score_risco"], [-1, 40, 70, 101], labels=["baixo", "moderado", "alto"])
     g["confiabilidade"] = np.where(g["km"] >= 300, "alta", np.where(g["km"] >= 100, "media", "baixa"))
     return g.sort_values("score_risco", ascending=False).reset_index()

@@ -193,3 +193,12 @@ def avaliar_cercas(gab: dict, alertas_cerca: pd.DataFrame) -> dict:
     res["alertas"] = len(a)
     res["falsos"] = len(a) - len(usados)
     return res
+
+
+def avaliar_glm_sinistros(gab, tab_sin):
+    """Frequência esperada de sinistro por km (GLM) x agressividade real dos motoristas."""
+    gm = gab["motoristas"].copy()
+    gm["motorista_id"] = gm["motorista_id"].map(lambda p: pseudonimizar(p, "D"))
+    s = tab_sin.merge(gm[["motorista_id", "agressividade"]], on="motorista_id")
+    return {"spearman_glm_sinistros_por_km": round(float(spearmanr(s["sinistros_por_10mil_km"],
+                                                                   s["agressividade"])[0]), 3)}

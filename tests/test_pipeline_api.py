@@ -73,3 +73,5 @@ def test_pipeline_extras(pipeline_pequeno):
         assert linhas["eventos"] == res["gold"]["eventos"] and linhas["h3_diario"] > 0
     assert res["validacao"]["posicao_e_vias"]["suavizacao_gps"]["kalman_rts"]["rmse_m"] < \
         res["validacao"]["posicao_e_vias"]["suavizacao_gps"]["bruto"]["rmse_m"]
+    assert (cfg.GOLD / "sinistro_esperado_motoristas.parquet").exists()
+    assert res["sinistros"]["pct_do_gini_possivel"]["glm"] > 80
