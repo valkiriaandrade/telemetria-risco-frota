@@ -36,7 +36,7 @@ Como a simulação tem gabarito, cada etapa foi medida:
 
 | Requisito | Onde |
 |---|---|
-| Python, POO, testes | `telemetria/` (dataclasses `Limiares`, `Malha`, `Motorista`), `tests/` com **28 testes** (pytest) |
+| Python, POO, testes | `telemetria/` (dataclasses `Limiares`, `Malha`, `Motorista`), `tests/` com **30 testes** (pytest) |
 | APIs | extração com retry/backoff em `extracao.py` contra a API do fornecedor (`fonte_api.py`); API de consumo em `api.py` (FastAPI) |
 | ETL e camadas | raw → bronze → silver → gold (`ingestao.py`, `limpeza.py`, `viagens.py`, `eventos.py`, ...), carga **incremental** e idempotente |
 | Parquet | bronze particionada por data; silver e gold em Parquet; leitura com DuckDB e ClickHouse |
@@ -63,10 +63,10 @@ python -m venv .venv
 pip install -r requirements.txt
 
 python -m telemetria.pipeline      # simula, extrai, processa, valida e gera o relatório (~2 min)
-python -m pytest -q                # 28 testes
+python -m pytest -q                # 30 testes
 python -m telemetria.pipeline --sem-simular --incremental   # reprocessa só o que chegou de novo
 python -m telemetria.consultas     # consultas SQL (DuckDB) direto nos Parquet
-python -m telemetria.clickhouse_carga   # esquema + consultas no ClickHouse embarcado (chdb)
+python -m telemetria.clickhouse_carga   # esquema + consultas no ClickHouse embarcado (chdb; no Windows, ver abaixo)
 python -m telemetria.osm           # map matching nas ruas reais do Ipiranga
 uvicorn telemetria.api:app         # API em http://127.0.0.1:8000/docs
 ```
@@ -81,6 +81,7 @@ e o projeto montado em `/app`:
 ```bash
 docker compose --profile dev run --rm dev python -m telemetria.pipeline   # gera relatorio/ e o mapa HTML
 docker compose --profile dev run --rm dev python -m pytest -q
+docker compose --profile dev run --rm dev python -m telemetria.clickhouse_carga   # ClickHouse embarcado (chdb)
 ```
 
 Saídas: `relatorio/mapa_zonas_risco.html` (mapa interativo com camadas, ~3 MB, gerado ao rodar o pipeline e por isso fora do Git), `relatorio/figuras/`,
@@ -233,7 +234,7 @@ telemetria/      simulador, fonte_api, extracao, ingestao, limpeza, kalman, viag
 clickhouse/      esquema (MergeTree, materialized view) e consultas
 sql/             consultas DuckDB
 orquestracao/    DAG do Airflow
-tests/           28 testes (unidade, ponta a ponta, API, extração, incremental, ClickHouse, OSRM)
+tests/           30 testes (unidade, ponta a ponta, API, extração, incremental, ClickHouse, OSRM)
 data/osm/        vias do Ipiranga (OpenStreetMap via Overture, ODbL)
 data/gold/       tabelas finais (Parquet) e camadas geográficas (GeoPackage, GeoJSON)
 relatorio/       mapa, figuras e métricas geradas
