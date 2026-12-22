@@ -21,7 +21,15 @@ def mapa_zonas(p, ev, zonas, anom, descartados, gab=None, destino=None, alertas=
                pontos=None, cercas=None, alertas_cerca=None):
     destino = destino or RELATORIO / "mapa_zonas_risco.html"
     centro = [p["lat_suave"].mean(), p["lon_suave"].mean()]
-    m = folium.Map(location=centro, zoom_start=13, tiles="cartodbpositron")
+    # Fundos sem chave de API (os da CARTO passaram a exigir chave e aparecem com marca d'água)
+    m = folium.Map(location=centro, zoom_start=14, tiles=None)
+    folium.TileLayer(
+        "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+        attr="Esri, HERE, Garmin, © OpenStreetMap contributors", name="Ruas (cinza claro)", max_zoom=16).add_to(m)
+    folium.TileLayer(
+        "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
+        attr="Esri", name="Nomes das ruas", overlay=True, control=True, max_zoom=16).add_to(m)
+    folium.TileLayer("OpenStreetMap", name="OpenStreetMap (colorido)").add_to(m)
 
     camada = folium.FeatureGroup(name="Zonas de risco (H3 res. 9)")
     for _, z in zonas[zonas["nivel"].isin(["alto", "medio", "baixo"])].iterrows():
@@ -119,6 +127,11 @@ def mapa_zonas(p, ev, zonas, anom, descartados, gab=None, destino=None, alertas=
                               tooltip=f"Saída da base de madrugada: {a['veiculo_id']} "
                                       f"{a['ts_alerta'].tz_convert('America/Sao_Paulo'):%d/%m %H:%M}").add_to(cf)
         cf.add_to(m)
+    aviso = ('<div style="position:fixed;bottom:28px;left:10px;z-index:9999;background:white;padding:6px 10px;'
+             'border-radius:4px;box-shadow:0 1px 4px rgba(0,0,0,.3);font:12px sans-serif;max-width:340px">'
+             '<b>Frota simulada.</b> Os trajetos seguem uma malha sintética posicionada sobre o Ipiranga; '
+             'o fundo mostra as ruas reais (OpenStreetMap).</div>')
+    m.get_root().html.add_child(folium.Element(aviso))
     folium.LayerControl(collapsed=False).add_to(m)
     m.save(destino)
     return destino
