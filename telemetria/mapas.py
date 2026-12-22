@@ -21,15 +21,19 @@ def mapa_zonas(p, ev, zonas, anom, descartados, gab=None, destino=None, alertas=
                pontos=None, cercas=None, alertas_cerca=None):
     destino = destino or RELATORIO / "mapa_zonas_risco.html"
     centro = [p["lat_suave"].mean(), p["lon_suave"].mean()]
-    # Fundos sem chave de API (os da CARTO passaram a exigir chave e aparecem com marca d'água)
-    m = folium.Map(location=centro, zoom_start=14, tiles=None)
-    folium.TileLayer(
-        "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}",
-        attr="Esri, HERE, Garmin, © OpenStreetMap contributors", name="Ruas (cinza claro)", max_zoom=16).add_to(m)
-    folium.TileLayer(
-        "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
-        attr="Esri", name="Nomes das ruas", overlay=True, control=True, max_zoom=16).add_to(m)
-    folium.TileLayer("OpenStreetMap", name="OpenStreetMap (colorido)").add_to(m)
+    # Fundos da Esri, sem chave de API. Os da CARTO passaram a exigir chave, e os tiles do
+    # openstreetmap.org bloqueiam páginas abertas direto do arquivo (sem cabeçalho Referer).
+    # max_native_zoom: acima do último nível que existe, o Leaflet amplia o tile em vez de sumir.
+    esri = "https://server.arcgisonline.com/ArcGIS/rest/services/{}/MapServer/tile/{{z}}/{{y}}/{{x}}"
+    m = folium.Map(location=centro, zoom_start=14, tiles=None, max_zoom=19)
+    folium.TileLayer(esri.format("Canvas/World_Light_Gray_Base"), name="Ruas (cinza claro)",
+                     attr="Esri, HERE, Garmin, © OpenStreetMap contributors",
+                     max_native_zoom=16, max_zoom=19).add_to(m)
+    folium.TileLayer(esri.format("World_Street_Map"), name="Ruas (colorido)",
+                     attr="Esri, HERE, Garmin, © OpenStreetMap contributors",
+                     max_native_zoom=19, max_zoom=19, show=False).add_to(m)
+    folium.TileLayer(esri.format("Canvas/World_Light_Gray_Reference"), name="Nomes das ruas", attr="Esri",
+                     overlay=True, control=True, max_native_zoom=16, max_zoom=19).add_to(m)
 
     camada = folium.FeatureGroup(name="Zonas de risco (H3 res. 9)")
     for _, z in zonas[zonas["nivel"].isin(["alto", "medio", "baixo"])].iterrows():
@@ -133,6 +137,8 @@ def mapa_zonas(p, ev, zonas, anom, descartados, gab=None, destino=None, alertas=
              'o fundo mostra as ruas reais (OpenStreetMap).</div>')
     m.get_root().html.add_child(folium.Element(aviso))
     folium.LayerControl(collapsed=False).add_to(m)
+    la, lo = p["lat_suave"], p["lon_suave"]
+    m.fit_bounds([[la.quantile(0.01), lo.quantile(0.01)], [la.quantile(0.99), lo.quantile(0.99)]])
     m.save(destino)
     return destino
 
