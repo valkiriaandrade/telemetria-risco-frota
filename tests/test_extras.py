@@ -215,3 +215,43 @@ def test_glm_sinistros_recupera_efeitos_e_supera_score_quando_pesos_erram():
     alt = r["cenario_verdade_diferente_dos_pesos"]["pct_do_gini_possivel"]
     assert alt["glm"] > alt["score_heuristico"] + 5                    # GLM aprende os pesos; o score não
     assert len(mot) == 15 and (mot["premio_tweedie"] > 0).all()
+
+
+def test_gini_casos_conhecidos():
+    from telemetria.sinistros import _gini
+    sin = np.array([0, 0, 1, 3])
+    exp_ = np.ones(4)
+    perfeito = _gini(sin, sin, exp_)
+    assert perfeito > 0 and abs(_gini(sin, -sin, exp_) + perfeito) < 1e-12   # ordem invertida: sinal oposto
+    assert abs(_gini(sin, np.zeros(4), exp_)) < 1e-12                          # previsão constante: Gini 0
+    # empate: a ordem das linhas dentro do grupo empatado não muda o resultado
+    assert _gini([1, 0, 0, 0], [1, 1, 0, 0], exp_) == _gini([0, 1, 0, 0], [1, 1, 0, 0], exp_)
+
+
+def test_carteira_respeita_faixas_e_zeros_da_frota():
+    from telemetria import sinistros
+    from telemetria.score import pontuar
+    rng = np.random.default_rng(3)
+    frota = pd.DataFrame({
+        "motorista_id": [f"D{i}" for i in range(15)], "km": rng.uniform(250, 500, 15),
+        "freadas_100km": rng.lognormal(1.1, 0.5, 15), "arrancadas_100km": rng.lognormal(0.5, 0.5, 15),
+        "pct_tempo_excesso": np.r_[np.zeros(5), rng.uniform(1, 50, 10)],          # 1/3 de zeros
+        "pct_km_noturno": np.r_[np.zeros(6), rng.uniform(1, 40, 9)],
+        "pct_km_zona_risco": rng.uniform(15, 25, 15)})
+    cart = sinistros.carteira_sintetica(frota, n=5000)
+    for c in sinistros.PERCENTUAIS:
+        assert cart[c].between(0, 100).all()
+    assert abs((cart["pct_tempo_excesso"] == 0).mean() - 5 / 15) < 0.03
+    r, mot, _, _ = sinistros.avaliar(pontuar(frota), n_sementes=2)
+    assert np.isfinite(r["pct_do_gini_possivel"]["glm"]) and len(mot) == 15
+
+
+def test_modelo_recusa_carteira_sem_sinistros():
+    from telemetria import sinistros
+    from telemetria.score import pontuar
+    rng = np.random.default_rng(5)
+    frota = pontuar(pd.DataFrame({c: rng.lognormal(1, 0.4, 15) for c in sinistros.INDICADORES}
+                                 | {"motorista_id": range(15), "km": 300.0}))
+    cart = sinistros.carteira_sintetica(frota, n=500).assign(n_sinistros=0, custo=0.0)
+    with pytest.raises(ValueError, match="sinistro"):
+        sinistros.ModeloSinistros().ajustar(cart)

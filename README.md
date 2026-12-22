@@ -4,8 +4,9 @@ Pipeline de ponta a ponta em Python para dados de rastreadores veiculares: extra
 rastreador, limpa o ruído do GPS (regras + filtro de Kalman), reconstrói viagens e paradas, casa o
 trajeto com as vias (map matching por HMM, inclusive nas ruas reais do OpenStreetMap), mede o
 comportamento ao volante, mapeia zonas de risco em hexágonos H3, encontra pontos críticos com
-DBSCAN/HDBSCAN, gera um score de risco por motorista (validado com GLMs de sinistro) e dispara alertas de possível roubo ou furto
-(guincho, bloqueador de sinal e saída da cerca eletrônica de madrugada). Tudo validado contra um gabarito.
+DBSCAN/HDBSCAN, gera um score de risco por motorista (com o método de validação por GLMs de sinistro
+testado numa carteira sintética) e dispara alertas de possível roubo ou furto (guincho, bloqueador de
+sinal e saída da cerca eletrônica de madrugada). Tudo validado contra um gabarito.
 
 ```
 API do rastreador ─► raw (CSV.gz) ─► bronze (Parquet) ─► silver (pontos limpos) ─► gold ─► API / mapa / SQL / ClickHouse
@@ -32,7 +33,7 @@ Como a simulação tem gabarito, cada etapa foi medida:
 | Roubos simulados (3 por guincho, 3 com bloqueador) | 6 de 6 detectados pelas regras de sinal; guincho em ~10 s; bloqueador em 4 min |
 | Cerca eletrônica da base (saída entre 0h e 5h) | 6 de 6 roubos e 4 de 4 usos indevidos, **nenhum alarme falso** |
 | Uso indevido de madrugada (8 viagens) | 5 marcadas pelo Isolation Forest; as 8 entre as 31 mais suspeitas de 784 |
-| Sinistros: GLM Poisson numa carteira sintética de 20 mil veículos-ano | efeitos recuperados (freadas: razão de taxas 1,37 por desvio-padrão, verdade 1,35; elasticidade da km 0,67, verdade 0,70); com os pesos certos o score atinge 98% do Gini possível; quando a verdade discorda dos pesos, o score cai para 76% e o GLM fica em ~100% |
+| Sinistros: GLM Poisson numa carteira sintética de 20 mil veículos-ano (nenhum sinistro real) | efeitos recuperados (freadas: razão de taxas 1,41 por desvio-padrão, verdade 1,35; elasticidade da km 0,67, verdade 0,70); no cenário desenhado parecido com os pesos do score, score e GLM empatam perto do Gini possível (96% ± 3 e 96% ± 3 em 10 sementes); quando a verdade discorda dos pesos, o score cai para 70% ± 11 e o GLM fica em 93% ± 4 |
 
 Para explorar esses resultados com gráficos e tabelas, veja o notebook de análise exploratória
 [`notebooks/01_eda_resultados.ipynb`](notebooks/01_eda_resultados.ipynb), que o GitHub mostra já executado.
@@ -41,7 +42,7 @@ Para explorar esses resultados com gráficos e tabelas, veja o notebook de anál
 
 | Tema | Onde |
 |---|---|
-| Python, POO, testes | `telemetria/` (dataclasses `Limiares`, `Malha`, `Motorista`), `tests/` com **33 testes** (pytest) |
+| Python, POO, testes | `telemetria/` (dataclasses `Limiares`, `Malha`, `Motorista`), `tests/` com **36 testes** (pytest) |
 | APIs | extração com retry/backoff em `extracao.py` contra a API do fornecedor (`fonte_api.py`); API de consumo em `api.py` (FastAPI) |
 | ETL e camadas | raw → bronze → silver → gold (`ingestao.py`, `limpeza.py`, `viagens.py`, `eventos.py`, ...), carga **incremental** e idempotente |
 | Parquet | bronze particionada por data; silver e gold em Parquet; leitura com DuckDB e ClickHouse |
@@ -70,7 +71,7 @@ python -m venv .venv
 pip install -r requirements.txt
 
 python -m telemetria.pipeline      # simula, extrai, processa, valida e gera o relatório (~2 min)
-python -m pytest -q                # 33 testes
+python -m pytest -q                # 36 testes
 python -m telemetria.pipeline --sem-simular --incremental   # reprocessa só o que chegou de novo
 python -m telemetria.consultas     # consultas SQL (DuckDB) direto nos Parquet
 python -m telemetria.clickhouse_carga   # esquema + consultas no ClickHouse embarcado (chdb; no Windows, ver abaixo)
@@ -209,24 +210,36 @@ percentil dentro da frota; as taxas passam por encolhimento bayesiano antes. Sa�
 
 **11b. Validação com sinistros (`sinistros.py`).** O score só vale se quem tem score alto sinistra mais.
 Sinistro é raro (da ordem de 1 a cada 10 veículos por ano) e a frota simulada tem 15 veículos em 10 dias:
-não há sinistro para modelar. Então o pipeline monta uma **carteira sintética de 20 mil veículos-ano**
-com os indicadores na distribuição medida na frota (médias, dispersões e correlações em escala log) e
-sinistros gerados por um processo conhecido, com ruído entre o que a telemetria mede e o comportamento
-real. Em cima dela, três GLMs com ligação log (scikit-learn):
-- **frequência**: nº de sinistros ~ Poisson, com os indicadores padronizados e log(km/ano) como variáveis.
-  `exp(coeficiente)` é a razão de taxas: freadas +1 desvio-padrão → 1,37x mais sinistros (verdade 1,35x).
-  A elasticidade da km saiu 0,67 (verdade 0,70): dobrar a km não dobra o risco;
-- **severidade**: custo médio por sinistro ~ Gama, só nas apólices com sinistro, com peso = nº de sinistros;
-- **prêmio puro**: custo total ~ Tweedie (p = 1,5), que junta a massa de zeros e a cauda do custo num modelo só.
+não há sinistro para modelar. Então o pipeline monta uma **carteira sintética de 20 mil veículos-ano**:
+- **indicadores**: cópula gaussiana sobre as distribuições medidas na frota. Cada indicador é "zero ou
+  não" (27% das apólices têm zero de tempo em excesso e 40% zero de km noturno, como na frota) mais uma
+  distribuição só dos positivos: lognormal para as taxas por 100 km e logit-normal para os percentuais,
+  que ficam sempre entre 0 e 100. As correlações vêm dos postos dos 15 motoristas, encolhidas pela metade;
+- **sinistros**: gerados a partir dos indicadores *reais* por um processo conhecido; os modelos só veem
+  os indicadores *medidos*, com ruído. Esse ruído atenua os coeficientes em cerca de 4% (1/√1,09).
 
-A comparação com o score é feita por km (o score não usa a km) e no conjunto de teste (30%), com o Gini
-da curva de Lorenz em relação ao Gini da própria verdade. No cenário principal os efeitos verdadeiros
-foram escolhidos parecidos com os pesos do score, e o score atinge 98% do Gini possível (GLM: 96%).
-No cenário em que a verdade discorda dos pesos (noite e zonas de risco pesam mais que freadas), o score
-cai para 76% e o GLM fica em ~100%, porque aprende os pesos com os sinistros. Conclusão honesta: isso
-valida o **método**, não os pesos; com sinistros reais basta trocar a carteira sintética pela tabela de
-apólices x sinistros. Saídas: `data/gold/sinistro_esperado_motoristas.parquet` (frequência, custo médio
-e prêmio puro esperados por motorista da frota) e a figura 12.
+Em cima dela, três GLMs com ligação log (scikit-learn), com log(1 + indicador) padronizado e log(km/ano):
+- **frequência**: nº de sinistros ~ Poisson. `exp(coeficiente)` é a razão de taxas: freadas +1 desvio-padrão
+  → 1,41x mais sinistros (verdade 1,35x). A elasticidade da km saiu 0,67 (verdade 0,70): dobrar a km não
+  dobra o risco;
+- **severidade**: custo médio por sinistro ~ Gama, só nas apólices com sinistro, com peso = nº de sinistros;
+- **prêmio puro**: custo total ~ Tweedie (p = 1,5), que junta a massa de zeros e a cauda do custo num modelo
+  só. Aqui frequência e severidade dependem de indicadores diferentes, então o produto frequência ×
+  severidade (também calculado) é mais fiel que um Tweedie com dispersão constante.
+
+A comparação com o score usa só a parte de **comportamento** (o GLM sem o termo da km, porque o score não
+usa a km), por km rodado e no conjunto de teste (30%). A métrica é o Gini da curva de Lorenz dividido pelo
+Gini da própria verdade (o "Gini possível"); o lift da figura 12 usa decis com a mesma km cada. Uma carteira só é um sorteio, então o resultado é
+a média de 10 sementes. No cenário principal os efeitos verdadeiros foram escolhidos parecidos com os pesos
+do score, **por isso o score vai bem**: score e GLM empatam (96% ± 3 do Gini possível cada). No cenário em
+que a verdade discorda dos pesos (noite e zonas de risco pesam mais que freadas), o score cai para
+70% ± 11 e o GLM fica em 93% ± 4, porque aprende os pesos com os sinistros.
+
+Conclusão honesta: isso valida o **método**, não os pesos, e nenhum sinistro real foi usado. Com sinistros
+reais, a carteira sintética dá lugar à tabela de apólices x sinistros, com a exposição de cada apólice em
+anos (o código hoje supõe 1 ano por linha). Saídas: a figura 12 e
+`data/gold/sinistro_esperado_motoristas.parquet` (frequência, custo médio e prêmio puro esperados por
+motorista da frota).
 
 **12. Alertas de segurança (`seguranca.py`).** Movimento com ignição desligada (guincho/prancha);
 silêncio em movimento por 200 s (possível bloqueador de sinal); reaparecimento a mais de 1 km de onde
@@ -259,7 +272,9 @@ seguro porque cada etapa é idempotente. O GitHub Actions roda os testes e o pip
   confirmados por acelerômetro.
 - **Os sinistros são simulados.** A etapa 11b mostra que o método funciona e que o GLM recupera os
   efeitos, mas os pesos do score só podem ser calibrados com sinistros reais (frequência e severidade)
-  e com variáveis que a telemetria não vê (idade do veículo, tipo de uso, região de pernoite).
+  e com variáveis que a telemetria não vê (idade do veículo, tipo de uso, região de pernoite). As
+  distribuições da carteira vêm de só 15 motoristas, e o cenário principal foi desenhado parecido com os
+  pesos do score.
 - **Alertas de roubo** em dados reais terão mais falso positivo (garagem subterrânea, área de sombra);
   os limiares devem ser ajustados com o histórico de ocorrências confirmadas.
 - **Escala.** Pandas aqui; com 230 mil veículos transmitindo, o mesmo desenho vai para processamento por
@@ -285,7 +300,7 @@ clickhouse/      esquema (MergeTree, materialized view) e consultas
 sql/             consultas DuckDB
 notebooks/       análise exploratória dos resultados (Jupyter, já executado)
 orquestracao/    DAG do Airflow
-tests/           33 testes (unidade, ponta a ponta, API, extração, incremental, ClickHouse, OSRM, Valhalla, GLM)
+tests/           36 testes (unidade, ponta a ponta, API, extração, incremental, ClickHouse, OSRM, Valhalla, GLM)
 data/osm/        vias do Ipiranga (OpenStreetMap via Overture, ODbL)
 data/gold/       tabelas finais (Parquet) e camadas geográficas (GeoPackage, GeoJSON)
 relatorio/       mapa, figuras e métricas geradas

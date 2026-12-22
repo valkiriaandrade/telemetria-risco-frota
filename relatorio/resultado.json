@@ -92,99 +92,122 @@
     "carteira": {
       "veiculos_ano": 20000,
       "teste": 6000,
-      "sinistros": 1332,
-      "frequencia_media": 0.0666,
-      "custo_medio_sinistro": 7464.0,
-      "km_ano_mediana": 12359.0
+      "sinistros": 1318,
+      "frequencia_media": 0.0659,
+      "custo_medio_sinistro": 7318.0,
+      "km_ano_mediana": 12359.0,
+      "pct_zeros": {
+        "pct_tempo_excesso": 27.1,
+        "pct_km_noturno": 39.9,
+        "pct_km_zona_risco": 0.0
+      }
     },
-    "gini_por_km": {
-      "score_heuristico": 0.261,
-      "glm": 0.254,
-      "verdade": 0.266
+    "gini_por_km_comportamento": {
+      "score_heuristico": 0.259,
+      "glm": 0.239,
+      "verdade": 0.26
     },
     "pct_do_gini_possivel": {
-      "score_heuristico": 98.1,
-      "glm": 95.5
+      "score_heuristico": 99.6,
+      "glm": 92.1
     },
     "lift_decil_10_sobre_1": {
-      "score_heuristico": 5.88,
-      "glm": 6.54
+      "score_heuristico": 3.8,
+      "glm": 3.72
     },
     "d2_deviance_teste": {
-      "frequencia_poisson": 0.0564,
-      "premio_tweedie": 0.0764
+      "frequencia_poisson": 0.0411,
+      "premio_tweedie": 0.0649
     },
     "elasticidade_km": {
       "verdade": 0.7,
-      "glm": 0.673
+      "glm": 0.667
     },
+    "atenuacao_esperada_pelo_ruido": 0.958,
     "pesos_comportamento_sugeridos_pelo_glm": {
-      "freadas_100km": 0.58,
-      "arrancadas_100km": 0.04,
-      "pct_tempo_excesso": 0.38
+      "freadas_100km": 0.62,
+      "arrancadas_100km": 0.12,
+      "pct_tempo_excesso": 0.26
     },
     "cenario_verdade_diferente_dos_pesos": {
-      "gini_por_km": {
-        "score_heuristico": 0.123,
-        "glm": 0.165,
-        "verdade": 0.163
-      },
       "pct_do_gini_possivel": {
-        "score_heuristico": 75.5,
-        "glm": 101.4
+        "score_heuristico": 68.5,
+        "glm": 90.5
+      }
+    },
+    "pct_do_gini_possivel_em_10_sementes": {
+      "principal": {
+        "score_heuristico": {
+          "media": 95.5,
+          "dp": 3.5
+        },
+        "glm": {
+          "media": 95.6,
+          "dp": 2.7
+        }
+      },
+      "verdade_diferente_dos_pesos": {
+        "score_heuristico": {
+          "media": 69.7,
+          "dp": 11.0
+        },
+        "glm": {
+          "media": 93.0,
+          "dp": 4.4
+        }
       }
     },
     "frota": {
-      "spearman_score_x_glm_por_km": 0.904
+      "spearman_score_x_glm_por_km": 0.889
     },
     "coeficientes": [
       {
         "variavel": "freadas_100km",
         "beta_freq_verdade": 0.3,
-        "beta_freq_glm": 0.311,
-        "razao_taxas_glm": 1.365,
+        "beta_freq_glm": 0.343,
+        "razao_taxas_glm": 1.41,
         "beta_sev_verdade": 0.0,
-        "beta_sev_glm": 0.059
+        "beta_sev_glm": -0.047
       },
       {
         "variavel": "arrancadas_100km",
         "beta_freq_verdade": 0.05,
-        "beta_freq_glm": 0.02,
-        "razao_taxas_glm": 1.02,
+        "beta_freq_glm": 0.068,
+        "razao_taxas_glm": 1.07,
         "beta_sev_verdade": 0.0,
-        "beta_sev_glm": -0.028
+        "beta_sev_glm": 0.002
       },
       {
         "variavel": "pct_tempo_excesso",
         "beta_freq_verdade": 0.2,
-        "beta_freq_glm": 0.201,
-        "razao_taxas_glm": 1.223,
+        "beta_freq_glm": 0.144,
+        "razao_taxas_glm": 1.154,
         "beta_sev_verdade": 0.2,
-        "beta_sev_glm": 0.159
+        "beta_sev_glm": 0.181
       },
       {
         "variavel": "pct_km_noturno",
         "beta_freq_verdade": 0.15,
-        "beta_freq_glm": 0.126,
-        "razao_taxas_glm": 1.135,
+        "beta_freq_glm": 0.174,
+        "razao_taxas_glm": 1.19,
         "beta_sev_verdade": 0.1,
-        "beta_sev_glm": 0.063
+        "beta_sev_glm": 0.037
       },
       {
         "variavel": "pct_km_zona_risco",
         "beta_freq_verdade": 0.1,
-        "beta_freq_glm": 0.179,
-        "razao_taxas_glm": 1.196,
+        "beta_freq_glm": 0.085,
+        "razao_taxas_glm": 1.089,
         "beta_sev_verdade": 0.0,
-        "beta_sev_glm": 0.032
+        "beta_sev_glm": 0.013
       },
       {
         "variavel": "log_km_ano",
         "beta_freq_verdade": 0.7,
-        "beta_freq_glm": 0.673,
-        "razao_taxas_glm": 1.96,
+        "beta_freq_glm": 0.667,
+        "razao_taxas_glm": 1.948,
         "beta_sev_verdade": 0.0,
-        "beta_sev_glm": -0.17
+        "beta_sev_glm": -0.087
       }
     ]
   },
@@ -261,16 +284,16 @@
     "clickhouse": {
       "linhas": [
         {
+          "tabela": "h3_diario",
+          "linhas": 4501
+        },
+        {
           "tabela": "pontos",
           "linhas": 304398
         },
         {
           "tabela": "eventos",
           "linhas": 3497
-        },
-        {
-          "tabela": "h3_diario",
-          "linhas": 4501
         }
       ],
       "top_hexagonos_freada": [
@@ -387,7 +410,7 @@
     "score": {
       "spearman_score_total": 0.921,
       "spearman_comportamento": 0.904,
-      "spearman_glm_sinistros_por_km": 0.889
+      "spearman_glm_sinistros_por_km": 0.867
     },
     "uso_indevido": {
       "viagens_reais": 8,
