@@ -3,8 +3,11 @@
 #   fornecedor  API do rastreador simulada (extração)   http://localhost:9000/docs
 #   clickhouse  banco colunar para o volume real         http://localhost:8123
 #   osrm        map matching no grafo do OSM (SP)        http://localhost:5000
+#   valhalla    map matching com limite por trecho (OSM) http://localhost:8002
 # O OSRM precisa preparar o grafo na primeira vez (perfil "osrm-preparo"):
 #   docker compose --profile preparo run --rm osrm-preparo
+# O Valhalla não sobe por padrão (a primeira execução baixa o OSM e constrói os tiles):
+#   docker compose --profile valhalla up valhalla
 services:
   api:
     build: .
@@ -58,6 +61,14 @@ services:
     ports: ["5000:5000"]
     volumes: ["./data/osrm:/dados"]
     command: ["osrm-routed", "--algorithm", "mld", "--max-matching-size", "5000", "/dados/sudeste-latest.osrm"]
+
+  valhalla:
+    image: ghcr.io/valhalla/valhalla-scripted:latest
+    profiles: ["valhalla"]
+    ports: ["8002:8002"]
+    volumes: ["./data/valhalla:/custom_files"]
+    environment:
+      tile_urls: https://download.geofabrik.de/south-america/brazil/sudeste-latest.osm.pbf
 
 volumes:
   clickhouse-dados:

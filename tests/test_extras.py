@@ -139,6 +139,47 @@ def test_cliente_osrm_com_resposta_gravada():
     assert out["casado"].tolist() == [True, False, True] and out.loc[0, "via"] == "Avenida Nazaré"
 
 
+def test_cliente_valhalla_com_resposta_gravada():
+    """trace_attributes: limite da aresta quando o OSM tem; senão o padrão da classe de via."""
+    from telemetria.osm import LIMITE_PADRAO
+    from telemetria.valhalla import casar_trajeto
+    resposta = {
+        "edges": [{"names": ["Avenida Nazaré"], "speed_limit": 50, "road_class": "secondary", "way_id": 101},
+                  {"names": ["Rua Bom Pastor"], "road_class": "residential", "way_id": 202}],
+        "matched_points": [
+            {"lat": -23.6001, "lon": -46.6001, "type": "matched", "edge_index": 0, "distance_from_trace_point": 3.2},
+            {"lat": -23.6002, "lon": -46.6002, "type": "unmatched"},
+            {"lat": -23.6004, "lon": -46.6003, "type": "matched", "edge_index": 1, "distance_from_trace_point": 1.1}]}
+    enviados = []
+
+    def responder(req):
+        assert req.method == "POST" and req.url.path == "/trace_attributes"
+        enviados.append(json.loads(req.content))
+        return httpx.Response(200, json=resposta)
+    c = httpx.Client(base_url="http://valhalla", transport=httpx.MockTransport(responder))
+    v = pd.DataFrame({"lat": [-23.6, -23.6002, -23.6004], "lon": [-46.6, -46.6002, -46.6003], "t": [0, 2, 4]})
+    out = casar_trajeto(v, cliente=c)
+
+    corpo = enviados[0]
+    assert len(corpo["shape"]) == 3 and corpo["costing"] == "auto" and corpo["shape"][2]["time"] == 4
+    assert out["casado"].tolist() == [True, False, True]
+    assert out.loc[0, "via"] == "Avenida Nazaré" and out.loc[0, "limite_kmh"] == 50
+    assert out.loc[0, "limite_origem"] == "valhalla"
+    assert out.loc[2, "limite_kmh"] == LIMITE_PADRAO["residential"]
+    assert out.loc[2, "limite_origem"] == "padrao_classe"
+
+
+def test_cliente_valhalla_erro_vira_runtime_error():
+    from telemetria.valhalla import casar_trajeto
+    erro = {"error_code": 171, "error": "No suitable edges near location", "status_code": 400,
+            "status": "Bad Request"}
+    c = httpx.Client(base_url="http://valhalla",
+                     transport=httpx.MockTransport(lambda req: httpx.Response(400, json=erro)))
+    v = pd.DataFrame({"lat": [-23.6, -23.6002], "lon": [-46.6, -46.6002], "t": [0, 2]})
+    with pytest.raises(RuntimeError, match="171"):
+        casar_trajeto(v, cliente=c)
+
+
 @pytest.mark.skipif(importlib.util.find_spec("chdb") is None, reason="chdb não instalado")
 def test_schema_clickhouse_valido():
     """O DDL roda no ClickHouse embarcado e a materialized view agrega ao inserir."""
