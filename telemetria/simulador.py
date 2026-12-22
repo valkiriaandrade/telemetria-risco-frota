@@ -10,7 +10,7 @@ Gera pontos de GPS de veículos de entrega em São Paulo como um rastreador real
   * algumas viagens de uso indevido de madrugada (anomalias).
 
 Como sabemos a verdade, cada etapa do pipeline pode ser medida (precisão, recall,
-correlação). Esse é o ponto do case: não só construir, mas provar que funciona.
+correlação). Esse é o ponto do projeto: não só construir, mas provar que funciona.
 """
 from __future__ import annotations
 

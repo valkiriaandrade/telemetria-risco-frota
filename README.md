@@ -32,9 +32,9 @@ Como a simulação tem gabarito, cada etapa foi medida:
 | Cerca eletrônica da base (saída entre 0h e 5h) | 6 de 6 roubos e 4 de 4 usos indevidos, **nenhum alarme falso** |
 | Uso indevido de madrugada (8 viagens) | 4 marcadas pelo Isolation Forest; as 8 entre as 38 mais suspeitas de 784 |
 
-## Requisitos da vaga x onde estão no código
+## Tecnologias x onde estão no código
 
-| Requisito | Onde |
+| Tema | Onde |
 |---|---|
 | Python, POO, testes | `telemetria/` (dataclasses `Limiares`, `Malha`, `Motorista`), `tests/` com **30 testes** (pytest) |
 | APIs | extração com retry/backoff em `extracao.py` contra a API do fornecedor (`fonte_api.py`); API de consumo em `api.py` (FastAPI) |
