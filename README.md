@@ -26,12 +26,16 @@ Como a simulação tem gabarito, cada etapa foi medida:
 | Frenagens bruscas (só GPS, 2 s) | precisão 100%, recall 77% (era 64%: frenagem dividida entre duas amostras, ver etapa 6) |
 | Arrancadas bruscas | precisão 99%, recall 83% |
 | Map matching nas **ruas reais do Ipiranga (OSM)** | limite de velocidade certo: 93% → **98%** (GPS bom) e 80% → **88%** (GPS ruim, 15 m), via mais próxima → HMM |
-| Cruzamentos perigosos (4 no gabarito) | os 4 entre as 5 primeiras posições do ranking H3 (entre 381 hexágonos); os 4 também achados pelo DBSCAN |
+| Cruzamentos perigosos (4 no gabarito) | os 4 entre as 5 primeiras posições do ranking H3 (entre 381 hexágonos); os 4 também achados pelo DBSCAN e pelo HDBSCAN |
+| Pontos críticos: DBSCAN x HDBSCAN | DBSCAN: 7 pontos compactos, os 4 cruzamentos nas posições 1 a 4; HDBSCAN: 29 clusters, os 4 cruzamentos nas posições 1, 2, 9 e 14 |
 | Score de risco x agressividade real | correlação de Spearman 0,92 |
 | Roubos simulados (3 por guincho, 3 com bloqueador) | 6 de 6 detectados pelas regras de sinal; guincho em ~10 s; bloqueador em 4 min |
 | Cerca eletrônica da base (saída entre 0h e 5h) | 6 de 6 roubos e 4 de 4 usos indevidos, **nenhum alarme falso** |
 | Uso indevido de madrugada (8 viagens) | 5 marcadas pelo Isolation Forest; as 8 entre as 31 mais suspeitas de 784 |
 | Sinistros: GLM Poisson numa carteira sintética de 20 mil veículos-ano | efeitos recuperados (freadas: razão de taxas 1,37 por desvio-padrão, verdade 1,35; elasticidade da km 0,67, verdade 0,70); com os pesos certos o score atinge 98% do Gini possível; quando a verdade discorda dos pesos, o score cai para 76% e o GLM fica em ~100% |
+
+Para explorar esses resultados com gráficos e tabelas, veja o notebook de análise exploratória
+[`notebooks/01_eda_resultados.ipynb`](notebooks/01_eda_resultados.ipynb), que o GitHub mostra já executado.
 
 ## Tecnologias x onde estão no código
 
@@ -48,7 +52,8 @@ Como a simulação tem gabarito, cada etapa foi medida:
 | GeoPandas / Shapely | vias do OSM como GeoDataFrame em SIRGAS 2000 / UTM 23S, **cercas eletrônicas** com `sjoin` e buffers, STRtree, exportação **GeoPackage/GeoJSON** (`cercas.py`, `osm.py`) |
 | Mapas de eventos e zonas de risco | `mapas.py`: mapa folium com camadas + 13 figuras |
 | Anomalias | Isolation Forest (`anomalias.py`), alertas de roubo (`seguranca.py`), cercas (`cercas.py`) |
-| DBSCAN / HDBSCAN | pontos críticos e locais habituais de parada (`agrupamentos.py`, `anomalias.py`) |
+| DBSCAN / HDBSCAN | pontos críticos com os dois algoritmos e comparação entre eles; locais habituais de parada (`agrupamentos.py`, `anomalias.py`) |
+| Análise exploratória | notebook Jupyter com DuckDB, pandas e matplotlib (`notebooks/01_eda_resultados.ipynb`) |
 | Scores de risco | `score.py` (comportamento + exposição, com encolhimento bayesiano) |
 | GLM / atuária | frequência Poisson, severidade Gama e prêmio puro Tweedie, Gini e lift por decil (`sinistros.py`, scikit-learn) |
 | DuckDB | `sql/consultas_duckdb.sql`, `api.py` |
@@ -70,6 +75,7 @@ python -m telemetria.pipeline --sem-simular --incremental   # reprocessa só o q
 python -m telemetria.consultas     # consultas SQL (DuckDB) direto nos Parquet
 python -m telemetria.clickhouse_carga   # esquema + consultas no ClickHouse embarcado (chdb; no Windows, ver abaixo)
 python -m telemetria.osm           # map matching nas ruas reais do Ipiranga
+pip install jupyterlab && jupyter lab notebooks/   # análise exploratória dos resultados
 uvicorn telemetria.api:app         # API em http://127.0.0.1:8000/docs
 ```
 
@@ -167,12 +173,25 @@ Todas acham os pontos críticos na escala certa. O H3 ganha na suavização entr
 6 equidistantes) e na área estável; o S2 é melhor para cobrir polígonos e indexar em banco; o Geohash
 tem saltos de escala grandes (×32 por nível) e vizinhos com prefixos diferentes nas bordas.
 
-**8. Pontos críticos por densidade (`agrupamentos.py`).** DBSCAN com métrica haversine sobre os eventos
-bruscos (eps = 120 m, escolhido no joelho do gráfico de k-distância) e HDBSCAN para comparação.
-O H3 diz *qual a taxa de cada pedaço fixo do mapa*; o DBSCAN diz *onde os eventos se amontoam*, com o
-formato real. O DBSCAN deu 7 pontos críticos compactos e achou os 4 cruzamentos do gabarito; o HDBSCAN
-deu 29 clusters e "escorreu" ao longo das avenidas. DBSCAN também agrupa as **paradas** em locais
-habituais (depósitos, clientes).
+**8. Pontos críticos por densidade: DBSCAN x HDBSCAN (`agrupamentos.py`).** Os dois rodam com métrica
+haversine sobre os mesmos eventos bruscos. O H3 diz *qual a taxa de cada pedaço fixo do mapa*; os
+algoritmos de densidade dizem *onde os eventos se amontoam*, com o formato real.
+- **DBSCAN** precisa de um raio: eps = 120 m, escolhido no joelho do gráfico de k-distância.
+- **HDBSCAN** não precisa de eps (só do tamanho mínimo do cluster) e lida com regiões de densidades
+  diferentes, construindo a hierarquia de clusters e ficando com os mais estáveis.
+
+| | DBSCAN | HDBSCAN |
+|---|---|---|
+| Pontos críticos | 7 | 29 |
+| Eventos dentro de algum cluster | 18% | 64% |
+| Clusters a até 300 m de um hexágono H3 de risco alto | 71% | 38% |
+| Posição dos 4 cruzamentos do gabarito | 1, 2, 4 e 3 | 1, 14, 9 e 2 |
+
+O DBSCAN isolou os pontos críticos compactos e pôs os 4 cruzamentos no topo. O HDBSCAN cobriu muito mais
+eventos, mas "escorreu" ao longo das avenidas e fragmentou o risco em mais clusters. Aqui o DBSCAN com eps
+calibrado prioriza melhor; o HDBSCAN compensa quando a densidade muda muito entre regiões (centro x
+periferia) e não existe um eps único. A figura 6 mostra os dois lado a lado. DBSCAN também agrupa as
+**paradas** em locais habituais (depósitos, clientes).
 
 **9. Viagens anômalas (`anomalias.py`).** Isolation Forest (não supervisionado) com atributos da
 viagem e com o quanto o horário foge do padrão **daquele** motorista. Limite honesto: uso indevido às
@@ -264,6 +283,7 @@ telemetria/      simulador, fonte_api, extracao, ingestao, limpeza, kalman, viag
                  valhalla, clickhouse_carga, avaliacao, mapas, api, pipeline, config
 clickhouse/      esquema (MergeTree, materialized view) e consultas
 sql/             consultas DuckDB
+notebooks/       análise exploratória dos resultados (Jupyter, já executado)
 orquestracao/    DAG do Airflow
 tests/           33 testes (unidade, ponta a ponta, API, extração, incremental, ClickHouse, OSRM, Valhalla, GLM)
 data/osm/        vias do Ipiranga (OpenStreetMap via Overture, ODbL)

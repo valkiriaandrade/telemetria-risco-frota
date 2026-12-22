@@ -22,3 +22,5 @@ httpx>=0.27
 pytest>=8
 # opcional: baixar o OSM direto da Overpass API (osm.baixar_osmnx)
 # osmnx>=2.0
+# opcional: abrir o notebook de análise exploratória (notebooks/)
+# jupyterlab>=4.0
