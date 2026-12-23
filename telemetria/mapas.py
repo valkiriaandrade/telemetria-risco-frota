@@ -14,7 +14,9 @@ from .config import RELATORIO  # noqa: E402
 from .lgpd import pseudonimizar  # noqa: E402
 
 CORES = {"alto": "#c0392b", "medio": "#e67e22", "baixo": "#f4d03f"}
-ESCALA_EXCESSO = ["#ffffb2", "#fd8d3c", "#bd0026"]
+# azul, para não confundir com o amarelo-laranja-vermelho das zonas de risco
+ESCALA_EXCESSO = ["#deebf7", "#6baed6", "#08306b"]
+COR_ANOMALA = "#111111"
 FIG = RELATORIO / "figuras"
 
 
@@ -22,19 +24,19 @@ def mapa_zonas(p, ev, zonas, anom, descartados, gab=None, destino=None, alertas=
                pontos=None, cercas=None, alertas_cerca=None):
     destino = destino or RELATORIO / "mapa_zonas_risco.html"
     centro = [p["lat_suave"].mean(), p["lon_suave"].mean()]
-    # Fundos da Esri, sem chave de API. Os da CARTO passaram a exigir chave, e os tiles do
-    # openstreetmap.org bloqueiam páginas abertas direto do arquivo (sem cabeçalho Referer).
+    # Fundo cinza claro da Esri, sem chave de API (os da CARTO passaram a exigir chave, e os tiles do
+    # openstreetmap.org bloqueiam páginas abertas direto do arquivo, sem cabeçalho Referer). Um fundo
+    # colorido foi testado e saiu: avenidas laranja e bege se confundiam com os hexágonos.
     # max_native_zoom: acima do último nível que existe, o Leaflet amplia o tile em vez de sumir.
     esri = "https://server.arcgisonline.com/ArcGIS/rest/services/{}/MapServer/tile/{{z}}/{{y}}/{{x}}"
     m = folium.Map(location=centro, zoom_start=14, tiles=None, max_zoom=19)
     folium.TileLayer(esri.format("Canvas/World_Light_Gray_Base"), name="Ruas (cinza claro)",
                      attr="Esri, HERE, Garmin, © OpenStreetMap contributors",
-                     max_native_zoom=16, max_zoom=19).add_to(m)
-    folium.TileLayer(esri.format("World_Street_Map"), name="Ruas (colorido)",
-                     attr="Esri, HERE, Garmin, © OpenStreetMap contributors",
-                     max_native_zoom=19, max_zoom=19, show=False).add_to(m)
+                     max_native_zoom=16, max_zoom=19, control=False).add_to(m)
+    # nomes das ruas num painel acima dos hexágonos, para continuarem legíveis; não capturam cliques
+    folium.map.CustomPane("rotulos", z_index=650, pointer_events=False).add_to(m)
     folium.TileLayer(esri.format("Canvas/World_Light_Gray_Reference"), name="Nomes das ruas", attr="Esri",
-                     overlay=True, control=True, max_native_zoom=16, max_zoom=19).add_to(m)
+                     overlay=True, control=True, max_native_zoom=16, max_zoom=19, pane="rotulos").add_to(m)
 
     camada = folium.FeatureGroup(name="Zonas de risco (H3 res. 9)")
     for _, z in zonas[zonas["nivel"].isin(["alto", "medio", "baixo"])].iterrows():
@@ -74,9 +76,10 @@ def mapa_zonas(p, ev, zonas, anom, descartados, gab=None, destino=None, alertas=
     pts = p[p["viagem_id"].isin(anom.loc[anom["anomala"], "viagem_id"])]
     for vid, g in pts.groupby("viagem_id"):
         info = anom.loc[anom["viagem_id"] == vid].iloc[0]
-        folium.PolyLine(g[["lat_suave", "lon_suave"]].to_numpy(), color="#2c3e50", weight=3,
-                        tooltip=f"{vid}<br>início {info['inicio']:%d/%m %H:%M} UTC"
-                                f"<br>motivo principal: {info['principal_motivo']}").add_to(an)
+        for gt in _trechos_com_sinal(g):
+            folium.PolyLine(gt[["lat_suave", "lon_suave"]].to_numpy(), color=COR_ANOMALA, weight=3, opacity=.8,
+                            tooltip=f"{vid}<br>início {info['inicio'].tz_convert('America/Sao_Paulo'):%d/%m %H:%M}"
+                                    f" (hora local)<br>motivo principal: {info['principal_motivo']}").add_to(an)
     an.add_to(m)
 
     import branca.colormap as cm
@@ -98,13 +101,9 @@ def mapa_zonas(p, ev, zonas, anom, descartados, gab=None, destino=None, alertas=
             g = pontos[(pontos["veiculo_id"] == a["veiculo_id"]) &
                        pontos["ts"].between(grupo["ts_inicio"].min() - pd.Timedelta(minutes=5),
                                             grupo["ts_alerta"].max() + pd.Timedelta(minutes=30))].sort_values("ts")
-            # um traço por trecho com sinal: num buraco de sinal (bloqueador, túnel) o traço para,
-            # em vez de ligar em linha reta o ponto onde sumiu ao ponto onde reapareceu
-            trecho = (g["ts"].diff().dt.total_seconds().fillna(0) > 30).cumsum()
-            for _, gt in g.groupby(trecho):
-                if len(gt) > 1:
-                    folium.PolyLine(gt[["lat_suave", "lon_suave"]].to_numpy(), color="#c0392b", weight=3,
-                                    tooltip=f"{oc} · {', '.join(sorted(set(grupo['tipo'])))}").add_to(tr)
+            for gt in _trechos_com_sinal(g):
+                folium.PolyLine(gt[["lat_suave", "lon_suave"]].to_numpy(), color="#c0392b", weight=3,
+                                tooltip=f"{oc} · {', '.join(sorted(set(grupo['tipo'])))}").add_to(tr)
         tr.add_to(m)
 
     if alertas is not None and len(alertas):
@@ -140,11 +139,6 @@ def mapa_zonas(p, ev, zonas, anom, descartados, gab=None, destino=None, alertas=
                               tooltip=f"Saída da base de madrugada: {a['veiculo_id']} "
                                       f"{a['ts_alerta'].tz_convert('America/Sao_Paulo'):%d/%m %H:%M}").add_to(cf)
         cf.add_to(m)
-    aviso = ('<div style="position:fixed;bottom:28px;left:10px;z-index:9999;background:white;padding:6px 10px;'
-             'border-radius:4px;box-shadow:0 1px 4px rgba(0,0,0,.3);font:12px sans-serif;max-width:340px">'
-             '<b>Frota simulada</b> nas ruas reais do Ipiranga: cada viagem segue a rota mais rápida '
-             'no grafo viário do OpenStreetMap.</div>')
-    m.get_root().html.add_child(folium.Element(aviso))
     _legenda(m, escala)
     folium.LayerControl(collapsed=False).add_to(m)
     la, lo = p["lat_suave"], p["lon_suave"]
@@ -153,8 +147,25 @@ def mapa_zonas(p, ev, zonas, anom, descartados, gab=None, destino=None, alertas=
     return destino
 
 
+def _trechos_com_sinal(g, gap_s=30, salto_m=150):
+    """Quebra um trajeto onde o sinal some (bloqueador, túnel) ou o ponto salta.
+
+    Sem isso a linha liga em reta o ponto onde o veículo sumiu ao ponto onde reapareceu,
+    cruzando quarteirões por onde ele não passou.
+    """
+    g = g.sort_values("ts")
+    la, lo = np.radians(g["lat_suave"].to_numpy()), np.radians(g["lon_suave"].to_numpy())
+    d = np.r_[0, np.hypot(np.diff(la), np.diff(lo) * np.cos(la[1:])) * 6_371_000]
+    dt = g["ts"].diff().dt.total_seconds().fillna(0).to_numpy()
+    trecho = np.cumsum((dt > gap_s) | (d > salto_m))
+    return [gt for _, gt in g.groupby(trecho) if len(gt) > 1]
+
+
 def _legenda(m, escala):
-    """Legenda fixa no canto inferior direito; cada bloco aparece só com a camada ligada."""
+    """Legenda no canto inferior esquerdo, longe do controle de camadas (direita).
+
+    Cada bloco aparece só com a sua camada ligada. O título recolhe e abre a legenda.
+    """
     def ponto(cor, r=5):
         return (f'<svg width="18" height="12"><circle cx="9" cy="6" r="{r}" fill="{cor}" '
                 f'fill-opacity=".8" stroke="{cor}"/></svg>')
@@ -164,48 +175,62 @@ def _legenda(m, escala):
                 f'stroke-width="{largura}" stroke-dasharray="{traco}"/></svg>')
 
     def area(cor, opac=.65, borda="none"):
-        return f'<span style="display:inline-block;width:16px;height:11px;background:{cor};opacity:{opac};border:{borda}"></span>'
+        return (f'<span style="display:inline-block;width:16px;height:11px;background:{cor};'
+                f'opacity:{opac};border:{borda};vertical-align:-1px"></span>')
 
     def pino(cor):
-        return f'<span style="display:inline-block;width:11px;height:11px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:{cor};margin:0 4px 0 3px"></span>'
+        return (f'<span style="display:inline-block;width:11px;height:11px;border-radius:50% 50% 50% 0;'
+                f'transform:rotate(-45deg);background:{cor};margin:0 4px 0 3px"></span>')
+
+    def titulo(txt):
+        return f'<b style="display:inline-block;margin-top:6px">{txt}</b>'
 
     gradiente = ", ".join(ESCALA_EXCESSO)
-    blocos = {
-        "Zonas de risco (H3 res. 9)": [
-            "<b>Zonas de risco</b> (eventos bruscos por 100 km, ajuste bayesiano)",
+    alertas = "Alertas de segurança (roubo/furto)"
+    # (camada, linhas). Os três blocos de roubo ficam juntos: pinos, trajeto com sinal, trecho sem sinal.
+    blocos = [
+        ("Zonas de risco (H3 res. 9)", [
+            titulo("Zonas de risco") + '<br><span style="color:#555">eventos bruscos por 100 km, hexágono H3 res. 9</span>',
             f"{area(CORES['alto'])} alto: 5% de maior taxa",
             f"{area(CORES['medio'])} médio: dos 5% aos 20%",
-            f"{area(CORES['baixo'], .25)} baixo"],
-        "Frenagens bruscas": [f"{ponto('#8e44ad', 3)} frenagem brusca"],
-        "Pontos críticos (DBSCAN)": [f"{ponto('#1f77b4')}{ponto('#2ca02c')} ponto crítico (DBSCAN, uma cor por cluster)"],
-        "Pontos descartados (saltos de GPS)": [f"{ponto('#7f8c8d', 2)} ponto descartado (salto de GPS, HDOP alto)"],
-        "Viagens anômalas": [f"{linha('#2c3e50')} viagem anômala (Isolation Forest)"],
-        "Velocidade por via (% acima do limite)": [
-            "<b>Velocidade por via</b> (hexágonos H3 res. 10)",
-            f'<span style="display:inline-block;width:120px;height:10px;background:linear-gradient(to right, {gradiente})"></span>',
-            f'<span style="display:inline-block;width:120px;font-size:10px">0%<span style="float:right">'
-            f'{escala.vmax:.0f}% ou mais</span></span>',
-            "dos registros acima do limite + 10%"],
-        "Trajetórias dos alertas de roubo": [
-            f"{linha('#c0392b')} trajeto com sinal, 5 min antes a 30 min depois do alerta"],
-        "Alertas de segurança (roubo/furto)": [
-            "<b>Alertas de segurança</b>",
-            f"{pino('#d63e2a')} ocorrência de prioridade alta (madrugada ou duas evidências)",
-            f"{pino('#f69730')} ocorrência de prioridade média",
-            f"{linha('#c0392b', '6', 2)} sem sinal: liga onde sumiu a onde reapareceu (linha reta, não é o trajeto)"],
-        "Gabarito: cruzamentos perigosos simulados": [
-            f'<span style="display:inline-block;width:12px;height:12px;border:2px solid #000;border-radius:50%;margin:0 4px 0 2px"></span> cruzamento perigoso do gabarito (raio 250 m)'],
-        "Cercas eletrônicas das bases (GeoPandas)": [
+            f"{area(CORES['baixo'], .3)} baixo"]),
+        ("Velocidade por via (% acima do limite)", [
+            titulo("Velocidade por via") + '<br><span style="color:#555">% dos registros acima do limite + 10%, '
+            'hexágono H3 res. 10</span>',
+            f'<span style="display:inline-block;width:150px;height:10px;background:linear-gradient(to right, {gradiente})"></span>',
+            f'<span style="display:inline-block;width:150px;font-size:10px">0%<span style="float:right">'
+            f'{escala.vmax:.0f}% ou mais</span></span>']),
+        (alertas, [titulo("Roubo e furto"),
+                   f"{pino('#d63e2a')} alerta de prioridade alta (madrugada ou duas evidências)",
+                   f"{pino('#f69730')} alerta de prioridade média"]),
+        ("Trajetórias dos alertas de roubo", [
+            f"{linha('#c0392b')} trajeto com sinal (5 min antes a 30 min depois)"]),
+        (alertas, [f"{linha('#c0392b', '6', 2)} sem sinal: reta de onde sumiu a onde reapareceu"]),
+        ("Cercas eletrônicas das bases (GeoPandas)", [
+            titulo("Bases"),
             f"{area('#6c3483', .25, '2px solid #6c3483')} cerca da base (paradas + 150 m)",
-            f"{pino('#d252b9')} saída da base de madrugada"],
-    }
-    html = ['<div id="legenda-mapa" style="position:fixed;bottom:28px;right:10px;z-index:9999;background:white;'
-            'padding:8px 10px;border-radius:4px;box-shadow:0 1px 4px rgba(0,0,0,.3);font:12px sans-serif;'
-            'max-width:330px;max-height:55vh;overflow-y:auto;line-height:1.5">']
-    for nome, linhas in blocos.items():
-        html.append(f'<div class="leg-bloco" data-camada="{nome}" style="margin-bottom:4px">'
-                    + "<br>".join(linhas) + "</div>")
-    html.append("</div>")
+            f"{pino('#d252b9')} saída da base de madrugada"]),
+        ("Viagens anômalas", [titulo("Outras camadas"),
+                              f"{linha(COR_ANOMALA)} viagem anômala (Isolation Forest)"]),
+        ("Frenagens bruscas", [f"{ponto('#8e44ad', 3)} frenagem brusca"]),
+        ("Pontos críticos (DBSCAN)", [f"{ponto('#1f77b4')}{ponto('#2ca02c')} ponto crítico (DBSCAN, cor = cluster)"]),
+        ("Pontos descartados (saltos de GPS)", [f"{ponto('#7f8c8d', 2)} ponto descartado (salto, HDOP alto)"]),
+        ("Gabarito: cruzamentos perigosos simulados", [
+            '<span style="display:inline-block;width:11px;height:11px;border:2px solid #000;border-radius:50%;'
+            'margin:0 4px 0 2px;vertical-align:-2px"></span> cruzamento perigoso do gabarito (250 m)']),
+    ]
+    html = ['<div id="legenda-mapa" style="position:fixed;bottom:24px;left:10px;z-index:9999;background:white;'
+            'padding:6px 10px;border-radius:4px;box-shadow:0 1px 4px rgba(0,0,0,.3);font:11px/1.45 sans-serif;'
+            'width:285px;max-height:calc(100vh - 120px);overflow-y:auto">',
+            '<div id="legenda-topo" style="cursor:pointer;font-weight:bold;font-size:12px">Legenda '
+            '<span id="legenda-seta" style="float:right">▾</span></div>',
+            '<div id="legenda-corpo">',
+            '<div style="color:#555">Frota simulada nas ruas reais do Ipiranga: cada viagem segue a rota '
+            'mais rápida no grafo viário do OpenStreetMap.</div>']
+    for nome, linhas in blocos:
+        html.append(f'<div class="leg-bloco" data-camada="{nome}">' + "<br>".join(linhas) + "</div>")
+    html.append('<div id="legenda-vazia" style="color:#555;margin-top:6px">Ligue uma camada no painel à direita.</div>')
+    html.append("</div></div>")
     m.get_root().html.add_child(folium.Element("".join(html)))
     # mostra só os blocos das camadas ligadas (lê as caixas marcadas no controle de camadas)
     js = """
@@ -216,14 +241,24 @@ def _legenda(m, escala):
           var caixa = lb.querySelector('input');
           if (caixa && caixa.checked) ligadas[lb.textContent.trim()] = true;
         });
+        var algum = false;
         document.querySelectorAll('#legenda-mapa .leg-bloco').forEach(function(b) {
-          b.style.display = ligadas[b.dataset.camada] ? '' : 'none';
+          var on = !!ligadas[b.dataset.camada];
+          b.style.display = on ? '' : 'none';
+          algum = algum || on;
         });
+        document.getElementById('legenda-vazia').style.display = algum ? 'none' : '';
       }
       window.addEventListener('load', function() {
         atualiza();
         document.addEventListener('change', function(e) {
           if (e.target.closest && e.target.closest('.leaflet-control-layers')) setTimeout(atualiza, 0);
+        });
+        document.getElementById('legenda-topo').addEventListener('click', function() {
+          var corpo = document.getElementById('legenda-corpo');
+          var aberta = corpo.style.display !== 'none';
+          corpo.style.display = aberta ? 'none' : '';
+          document.getElementById('legenda-seta').textContent = aberta ? '▸' : '▾';
         });
       });
     })();
