@@ -17,7 +17,9 @@ NIVEL = {"alto": "alto", "medio": "médio", "baixo": "baixo"}
 CORES = {"alto": "#c0392b", "medio": "#e67e22", "baixo": "#f4d03f"}
 # azul, para não confundir com o amarelo-laranja-vermelho das zonas de risco
 ESCALA_EXCESSO = ["#deebf7", "#6baed6", "#08306b"]
-COR_ANOMALA = "#111111"
+# viagens anômalas: faixa cinza larga e clara, desenhada por baixo, para os trajetos de roubo
+# (muitas vezes a mesma viagem) continuarem visíveis por cima
+COR_ANOMALA = "#5d6d7e"
 
 # Nomes das camadas como aparecem no painel; a legenda usa os mesmos textos para saber o que mostrar.
 C_ZONAS = "Zonas de risco"
@@ -69,6 +71,7 @@ def mapa_zonas(p, ev, zonas, anom, descartados, gab=None, destino=None, alertas=
     folium.TileLayer(esri.format("Canvas/World_Light_Gray_Reference"), name="Nomes das ruas", attr="Esri",
                      overlay=True, control=False, max_native_zoom=16, max_zoom=19, pane="rotulos").add_to(m)
 
+    grupos = []  # entram no mapa no fim, na ordem do painel e da legenda
     camada = folium.FeatureGroup(name=C_ZONAS)
     for _, z in zonas[zonas["nivel"].isin(["alto", "medio", "baixo"])].iterrows():
         borda = [list(c) for c in h3.cell_to_boundary(z["h3"])]
@@ -80,39 +83,40 @@ def mapa_zonas(p, ev, zonas, anom, descartados, gab=None, destino=None, alertas=
                      f"<br>{_br(z['risco_relativo'])} vezes a média"
                      f"<br>{z['veiculos']} veículos"),
         ).add_to(camada)
-    camada.add_to(m)
+    grupos.append(camada)
 
     fr = folium.FeatureGroup(name=C_FREADAS, show=False)
     for _, e in ev[ev["tipo"] == "freada_brusca"].iterrows():
         folium.CircleMarker([e["lat"], e["lon"]], radius=3, color="#8e44ad", fill=True,
                             tooltip=f"freada de {_br(e['acel_ms2'])} m/s² a {_br(e['velocidade_kmh'], 0)} km/h").add_to(fr)
-    fr.add_to(m)
+    grupos.append(fr)
 
     if ev_db is not None:
-        paleta = ["#1f77b4", "#2ca02c", "#9467bd", "#8c564b", "#e377c2", "#17becf", "#bcbd22", "#d62728"]
+        # sem roxo, rosa ou vermelho, que já são das freadas, das cercas e dos alertas
+        paleta = ["#1f77b4", "#2ca02c", "#17becf", "#bcbd22", "#8c564b", "#003f5c"]
         db = folium.FeatureGroup(name=C_DBSCAN, show=False)
         for _, e in ev_db[ev_db["cluster"] >= 0].iterrows():
-            folium.CircleMarker([e["lat"], e["lon"]], radius=4, color=paleta[int(e["cluster"]) % 8],
+            folium.CircleMarker([e["lat"], e["lon"]], radius=4, color=paleta[int(e["cluster"]) % len(paleta)],
                                 fill=True, fill_opacity=0.8,
                                 tooltip=f"grupo {int(e['cluster'])} · {TIPO_EVENTO.get(e['tipo'], e['tipo'])}").add_to(db)
-        db.add_to(m)
+        grupos.append(db)
 
     sj = folium.FeatureGroup(name=C_DESCARTE, show=False)
     for _, d in descartados[descartados["motivo_descarte"].isin(["salto", "hdop_alto"])].head(400).iterrows():
         folium.CircleMarker([d["lat"], d["lon"]], radius=2, color="#7f8c8d",
                             tooltip=f"{DESCARTE[d['motivo_descarte']]}, HDOP {_br(d['hdop'])}").add_to(sj)
-    sj.add_to(m)
+    grupos.append(sj)
 
     an = folium.FeatureGroup(name=C_ANOM, show=False)
     pts = p[p["viagem_id"].isin(anom.loc[anom["anomala"], "viagem_id"])]
     for vid, g in pts.groupby("viagem_id"):
         info = anom.loc[anom["viagem_id"] == vid].iloc[0]
         for gt in _trechos_com_sinal(g):
-            folium.PolyLine(gt[["lat_suave", "lon_suave"]].to_numpy(), color=COR_ANOMALA, weight=3, opacity=.8,
+            folium.PolyLine(gt[["lat_suave", "lon_suave"]].to_numpy(), color=COR_ANOMALA, weight=7, opacity=.45,
                             tooltip=f"viagem {vid}<br>início {info['inicio'].tz_convert('America/Sao_Paulo'):%d/%m %H:%M}"
                                     f" (horário de Brasília)<br>motivo principal: "
                                     f"{MOTIVO_ANOMALIA.get(info['principal_motivo'], info['principal_motivo'])}").add_to(an)
-    an.add_to(m)
+    grupos.append(an)
 
     import branca.colormap as cm
     vel = velocidade_por_hex(p)
@@ -124,7 +128,7 @@ def mapa_zonas(p, ev, zonas, anom, descartados, gab=None, destino=None, alertas=
                        fill_color=escala(min(r["pct_excesso"], escala.vmax)), fill_opacity=0.75,
                        tooltip=(f"velocidade média {_br(r['vel_media'], 0)} km/h · limite {_br(r['limite'], 0)} km/h"
                                 f"<br>{_br(r['pct_excesso'], 0)}% dos registros acima do limite · {r['veiculos']} veículos")).add_to(vc)
-    vc.add_to(m)
+    grupos.append(vc)
 
     if alertas is not None and len(alertas) and pontos is not None:
         tr = folium.FeatureGroup(name=C_TRAJ, show=True)
@@ -136,7 +140,7 @@ def mapa_zonas(p, ev, zonas, anom, descartados, gab=None, destino=None, alertas=
             for gt in _trechos_com_sinal(g):
                 folium.PolyLine(gt[["lat_suave", "lon_suave"]].to_numpy(), color="#c0392b", weight=3,
                                 tooltip=f"ocorrência {oc} · {_tipos(grupo)}").add_to(tr)
-        tr.add_to(m)
+        grupos.append(tr)
 
     if alertas is not None and len(alertas):
         sg = folium.FeatureGroup(name=C_ALERTAS)
@@ -152,32 +156,38 @@ def mapa_zonas(p, ev, zonas, anom, descartados, gab=None, destino=None, alertas=
         for _, a in alertas.iterrows():
             folium.PolyLine([[a["lat"], a["lon"]], [a["lat_ultimo"], a["lon_ultimo"]]], color="#c0392b",
                             weight=2, dash_array="6", tooltip=f"sem sinal: reapareceu a {_br(a['deslocamento_m'], 0)} m de onde sumiu").add_to(sg)
-        sg.add_to(m)
+        grupos.append(sg)
 
     if gab is not None:
         gb = folium.FeatureGroup(name=C_GABARITO, show=False)
         for _, h in gab["hotspots"].iterrows():
-            folium.Circle([h["lat"], h["lon"]], radius=250, color="#000", weight=2, fill=False).add_to(gb)
-        gb.add_to(m)
+            folium.Circle([h["lat"], h["lon"]], radius=250, color="#000", weight=2, fill=False,
+                          tooltip="cruzamento perigoso simulado (o modelo deveria achar este ponto)").add_to(gb)
+        grupos.append(gb)
     if cercas is not None and len(cercas):
         cf = folium.FeatureGroup(name=C_CERCAS, show=True)
-        folium.GeoJson(cercas.to_crs("EPSG:4326")[["veiculo_id", "horas_paradas", "geometry"]].to_json(),
+        cer = cercas.to_crs("EPSG:4326").assign(horas=lambda d: d["horas_paradas"].map(lambda h: f"{_br(h)} h"))
+        folium.GeoJson(cer[["veiculo_id", "horas", "geometry"]].to_json(),
                        style_function=lambda _: {"color": "#6c3483", "weight": 2, "fillOpacity": 0.08},
-                       tooltip=folium.GeoJsonTooltip(["veiculo_id", "horas_paradas"],
-                                                     aliases=["veículo", "horas paradas"])).add_to(cf)
+                       tooltip=folium.GeoJsonTooltip(["veiculo_id", "horas"],
+                                                     aliases=["cerca da base do veículo", "tempo parado no local"])).add_to(cf)
         if alertas_cerca is not None:
             for _, a in alertas_cerca.iterrows():
                 folium.Marker([a["lat"], a["lon"]], icon=folium.Icon(color="purple", icon="log-out"),
                               tooltip=f"saída da base de madrugada: veículo {a['veiculo_id']}, "
                                       f"{a['ts_alerta'].tz_convert('America/Sao_Paulo'):%d/%m %H:%M} (horário de Brasília)").add_to(cf)
-        cf.add_to(m)
+        grupos.append(cf)
     _legenda(m, escala)
+    ordem = [C_ZONAS, C_VEL, C_ALERTAS, C_TRAJ, C_CERCAS, C_ANOM, C_FREADAS, C_DBSCAN, C_DESCARTE, C_GABARITO]
+    for g in sorted(grupos, key=lambda g: ordem.index(g.layer_name)):
+        g.add_to(m)
     folium.LayerControl(collapsed=False).add_to(m)
     # o Leaflet desenha por cima a camada ligada por último; os hexágonos voltam sempre para o fundo,
-    # para não cobrir trajetos e pontos (velocidade por cima das zonas, as duas abaixo do resto)
+    # para não cobrir trajetos e pontos; a faixa das viagens anômalas fica logo acima deles
     m.get_root().script.add_child(folium.Element(
         f"window.addEventListener('load', function() {{ {m.get_name()}.on('overlayadd', function() {{ "
-        f"{vc.get_name()}.bringToBack(); {camada.get_name()}.bringToBack(); }}); }});"))
+        f"{an.get_name()}.bringToBack(); {vc.get_name()}.bringToBack(); {camada.get_name()}.bringToBack(); "
+        f"}}); }});"))
     la, lo = p["lat_suave"], p["lon_suave"]
     m.fit_bounds([[la.quantile(0.01), lo.quantile(0.01)], [la.quantile(0.99), lo.quantile(0.99)]])
     m.save(destino)
@@ -207,9 +217,9 @@ def _legenda(m, escala):
         return (f'<svg width="18" height="12"><circle cx="9" cy="6" r="{r}" fill="{cor}" '
                 f'fill-opacity=".8" stroke="{cor}"/></svg>')
 
-    def linha(cor, traco="", largura=3):
+    def linha(cor, traco="", largura=3, opac=1):
         return (f'<svg width="22" height="12"><line x1="1" y1="6" x2="21" y2="6" stroke="{cor}" '
-                f'stroke-width="{largura}" stroke-dasharray="{traco}"/></svg>')
+                f'stroke-width="{largura}" stroke-dasharray="{traco}" stroke-opacity="{opac}"/></svg>')
 
     def area(cor, opac=.65, borda="none"):
         return (f'<span style="display:inline-block;width:16px;height:11px;background:{cor};'
@@ -246,7 +256,7 @@ def _legenda(m, escala):
             titulo("Bases"),
             f"{area('#6c3483', .25, '2px solid #6c3483')} cerca da base (área de parada + 150 m)",
             f"{pino('#d252b9')} saída da base de madrugada"]),
-        (C_ANOM, [titulo("Outras camadas"), f"{linha(COR_ANOMALA)} viagem anômala (Isolation Forest)"]),
+        (C_ANOM, [titulo("Outras camadas"), f"{linha(COR_ANOMALA, largura=7, opac=.45)} viagem anômala (Isolation Forest)"]),
         (C_FREADAS, [f"{ponto('#8e44ad', 3)} freada brusca"]),
         (C_DBSCAN, [f"{ponto('#1f77b4')}{ponto('#2ca02c')} ponto crítico (DBSCAN, uma cor por grupo)"]),
         (C_DESCARTE, [f"{ponto('#7f8c8d', 2)} ponto descartado (salto de GPS ou sinal fraco)"]),
