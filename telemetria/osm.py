@@ -334,10 +334,9 @@ def avaliar(n_viagens=40, sigmas=(5.0, 15.0), seed=7, salvar: Path | None = None
 
 def figura_map_matching(vias, pts, destino: Path, viagem=None):
     """Mapa de uma viagem no Ipiranga: ruas do OSM, GPS com ruído e o que cada método escolheu."""
-    import matplotlib
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
     import shapely
+
+    from .mapas import plt   # backend Agg e fontes das figuras do relatório
 
     if viagem is None:   # a viagem em que o HMM mais ganha da via mais próxima
         ganho = pts.assign(g=(pts["m_hmm"] == pts["aresta_verd"]).astype(int)
@@ -347,7 +346,8 @@ def figura_map_matching(vias, pts, destino: Path, viagem=None):
     x0, x1 = v["x"].min() - 250, v["x"].max() + 250
     y0, y1 = v["y"].min() - 250, v["y"].max() + 250
     recorte = vias.cx[x0:x1, y0:y1]
-    fig, eixos = plt.subplots(1, 2, figsize=(12, 6.4), sharex=True, sharey=True)
+    # "compressed": encosta os dois mapas (proporção fixa) e reserva espaço para títulos e crédito
+    fig, eixos = plt.subplots(1, 2, figsize=(12, 6.4), sharex=True, sharey=True, layout="compressed")
     verd = shapely.points(v["x_verd"].to_numpy(), v["y_verd"].to_numpy())
     for ax, col, titulo in ((eixos[0], "m_proximo", "Via mais próxima"), (eixos[1], "m_hmm", "HMM + Viterbi")):
         recorte.plot(ax=ax, color="#c9c9c9", linewidth=0.6)
@@ -356,15 +356,14 @@ def figura_map_matching(vias, pts, destino: Path, viagem=None):
         certo = shapely.distance(vias.geometry.values[v[col].to_numpy()], verd) < 2.0
         ax.scatter(v["x"], v["y"], s=6, color="#555555", label="GPS com ruído", zorder=3)
         ax.scatter(v.loc[~certo, "x"], v.loc[~certo, "y"], s=22, color="#d62728", zorder=4,
-                   label=f"associado à via errada ({(~certo).sum()})")
-        ax.set_title(f"{titulo}: {100 * certo.mean():.0f}% dos pontos na via certa", fontsize=12)
+                   label=f"associado à\nvia errada ({(~certo).sum()})")
+        ax.set_title(f"{titulo}\n{100 * certo.mean():.0f}% dos pontos na via certa", y=1.0)  # y fixo: alinha os dois
         ax.set_xlim(x0, x1); ax.set_ylim(y0, y1); ax.set_aspect("equal"); ax.set_axis_off()
-        ax.legend(loc="lower left", fontsize=9, framealpha=0.9)
-    fig.suptitle("Map matching nas ruas reais do Ipiranga (OpenStreetMap), GPS com erro de 15 m "
-                 "(cânion urbano). Azul = rota verdadeira", fontsize=12.5)
-    fig.text(0.5, 0.01, "Dados © colaboradores do OpenStreetMap (ODbL), via Overture Maps", ha="center",
-             fontsize=8, color="#666666")
-    fig.tight_layout(rect=(0, 0.03, 1, 0.95))
+        ax.legend(loc="upper left", framealpha=0.9)   # canto livre do trajeto
+    fig.suptitle("Map matching nas ruas reais do Ipiranga (OpenStreetMap),\nGPS com erro de 15 m "
+                 "(cânion urbano). Azul = rota verdadeira")
+    fig.supxlabel("Dados © colaboradores do OpenStreetMap (ODbL), via Overture Maps", fontsize="small",
+                  color="#666666")
     fig.savefig(destino, dpi=150)
     plt.close(fig)
 

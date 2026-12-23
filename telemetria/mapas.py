@@ -10,6 +10,11 @@ import pandas as pd
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
+# As figuras têm de 7,5 a 15,6 pol de largura e aparecem reduzidas no README e nos slides
+# (70% a 90% do tamanho). Com estas fontes, o texto fica com 10 a 13 pt depois de reduzido.
+plt.rcParams.update({"font.size": 14, "axes.titlesize": 15, "axes.labelsize": 14, "xtick.labelsize": 13,
+                     "ytick.labelsize": 13, "legend.fontsize": 13, "figure.titlesize": 16})
+
 from .config import RELATORIO  # noqa: E402
 from .lgpd import pseudonimizar  # noqa: E402
 
@@ -164,14 +169,14 @@ def fig_limpeza(silver_pts, descartados, destino):
     fig, ax = plt.subplots(1, 2, figsize=(11, 4.8))
     ax[0].plot(x, y, ".-", color="#7f8c8d", lw=0.8, ms=4, label="pontos válidos")
     ax[0].plot(xa, ya, "x", color="#c0392b", ms=12, mew=3,
-               label=f"salto descartado ({haversine_txt(xa, ya, x, y)})")
+               label=f"salto descartado\n({haversine_txt(xa, ya, x, y)})")
     ax[0].set_title("Bruto: um ponto 'teletransportado'")
-    ax[0].legend(loc="best", fontsize=8)
+    ax[0].legend(loc="upper right")
     ax[1].plot(x, y, "o", color="#bdc3c7", ms=4, label="válido (bruto)")
     ax[1].plot(xs, ys, "-", color="#2471a3", lw=2, label="suavizado (Kalman + RTS)")
     ax[1].set_aspect("equal", adjustable="datalim")
     ax[1].set_title("Depois: trajeto limpo (zoom, em metros)")
-    ax[1].legend(loc="best", fontsize=8)
+    ax[1].legend(loc="best")
     for a in ax:
         a.set_xlabel("leste (m)"); a.set_ylabel("norte (m)")
         a.spines[["top", "right"]].set_visible(False)
@@ -194,10 +199,10 @@ def fig_freada(p, ev, destino):
     fig, ax = plt.subplots(2, 1, figsize=(9, 5), sharex=True)
     ax[0].plot(seg, g["velocidade_kmh"], color="#2471a3", lw=2, label="velocidade")
     ax[0].plot(seg, g["limite_kmh"], color="#7f8c8d", ls="--", lw=1.2, label="limite da via")
-    ax[0].set_ylabel("km/h"); ax[0].legend(fontsize=8, loc="lower left")
+    ax[0].set_ylabel("km/h"); ax[0].legend(loc="lower right")
     ax[1].plot(seg, g["acel_ms2"], color="#555", lw=1.5)
     ax[1].axhline(-3.5, color="#c0392b", ls=":", lw=1.2)
-    ax[1].text(seg.min(), -3.3, "limiar −3,5 m/s²", color="#c0392b", fontsize=8)
+    ax[1].text(seg.min(), -3.3, "limiar −3,5 m/s²", color="#c0392b")
     ax[1].axvline(0, color="#c0392b", lw=0.8)
     ax[1].set_ylabel("m/s²"); ax[1].set_xlabel("segundos em relação ao evento")
     for a in ax:
@@ -211,9 +216,9 @@ def fig_score(score, gab, destino):
     s = score.sort_values("score_risco")
     cores = s["faixa"].map({"baixo": "#27ae60", "moderado": "#e67e22", "alto": "#c0392b"}).astype(str)
     ax[0].barh(range(len(s)), s["score_risco"], color=cores)
-    ax[0].set_yticks(range(len(s)), [m[:7] + "…" for m in s["motorista_id"]], fontsize=7)
+    ax[0].set_yticks(range(len(s)), [m[:7] + "…" for m in s["motorista_id"]])
     for i, v in enumerate(s["score_risco"]):
-        ax[0].text(v + 1, i, f"{v:.0f}", va="center", fontsize=7)
+        ax[0].text(v + 1, i, f"{v:.0f}", va="center", fontsize="small")
     ax[0].set_title("Score de risco por motorista (pseudonimizado)")
     ax[0].set_xlim(0, 105)
     if gab is not None:
@@ -233,7 +238,7 @@ def fig_zonas(zonas, destino):
     z = zonas[zonas["publicavel"]].head(15).iloc[::-1]
     fig, ax = plt.subplots(figsize=(8, 5))
     ax.barh(range(len(z)), z["taxa_eb_100km"], color=z["nivel"].map(CORES))
-    ax.set_yticks(range(len(z)), z["h3"], fontsize=7)
+    ax.set_yticks(range(len(z)), z["h3"])
     ax.set_xlabel("eventos bruscos por 100 km (ajuste bayesiano)")
     ax.set_title("Top 15 hexágonos H3 por taxa de eventos")
     ax.spines[["top", "right"]].set_visible(False)
@@ -254,9 +259,9 @@ def fig_roubo(pontos, alertas, destino):
     ax[0].plot(hora, g["velocidade_kmh"], color="#2471a3", lw=1.6)
     ax[0].axvline(a["ts_alerta"].tz_convert("America/Sao_Paulo"), color="#c0392b", lw=1.5)
     ax[0].text(a["ts_alerta"].tz_convert("America/Sao_Paulo"), g["velocidade_kmh"].max() * 0.85,
-               "  alerta em segundos", color="#c0392b", backgroundcolor="white")
+               "alerta em segundos  ", color="#c0392b", ha="right")
     ax[0].set_ylabel("km/h")
-    ax[0].set_title("Caso simulado de furto por guincho (madrugada): o veículo anda com a ignição desligada")
+    ax[0].set_title("Caso simulado de furto por guincho (madrugada):\no veículo anda com a ignição desligada")
     ax[1].step(hora, g["ignicao"], where="post", color="#27ae60", lw=1.8)
     ax[1].set_yticks([0, 1], ["desligada", "ligada"]); ax[1].set_ylim(-0.2, 1.2)
     ax[1].set_ylabel("ignição")
@@ -273,7 +278,7 @@ def fig_dbscan(ev_db, ev_hdb, kdist, gab, destino):
     fig, ax = plt.subplots(1, 3, figsize=(15, 4.8), gridspec_kw={"width_ratios": [1, 1.2, 1.2]})
     ax[0].plot(kdist, color="#2471a3")
     ax[0].axhline(EPS_M, color="#c0392b", ls="--", lw=1)
-    ax[0].text(0, EPS_M * 1.08, f"eps = {EPS_M:.0f} m", color="#c0392b", fontsize=9)
+    ax[0].text(0, EPS_M * 1.08, f"eps = {EPS_M:.0f} m", color="#c0392b")
     ax[0].set_title(f"Gráfico de k-distância (k = {MIN_AMOSTRAS})")
     ax[0].set_xlabel("eventos (ordenados)"); ax[0].set_ylabel("distância ao k-ésimo vizinho (m)")
     ax[0].set_ylim(0, min(np.percentile(kdist, 99) * 1.2, 2000))
@@ -286,12 +291,13 @@ def fig_dbscan(ev_db, ev_hdb, kdist, gab, destino):
             a.scatter(gab["hotspots"]["lon"], gab["hotspots"]["lat"], s=260, facecolors="none",
                       edgecolors="black", lw=1.5, label="cruzamentos perigosos (gabarito)")
         n = cl["cluster"].nunique()
-        a.set_title(f"{titulo}: {n} pontos críticos, {100 * len(cl) / max(len(e), 1):.0f}% dos eventos")
+        a.set_title(f"{titulo}: {n} pontos críticos\ncom {100 * len(cl) / max(len(e), 1):.0f}% dos eventos")
         a.set_xticks([]); a.set_yticks([])
-        a.legend(fontsize=7, loc="upper center", bbox_to_anchor=(0.5, -0.02), ncol=2, frameon=False)
     for a in ax:
         a.spines[["top", "right"]].set_visible(False)
-    fig.tight_layout(); fig.savefig(destino, dpi=150); plt.close(fig)
+    # uma legenda só, embaixo: os dois mapas têm os mesmos itens
+    fig.legend(*ax[1].get_legend_handles_labels(), loc="lower center", ncol=2, frameon=False)
+    fig.tight_layout(rect=(0, 0.08, 1, 1)); fig.savefig(destino, dpi=150); plt.close(fig)
 
 
 def fig_mapa_h3(p, zonas, alertas, gab, destino):
@@ -315,7 +321,7 @@ def fig_mapa_h3(p, zonas, alertas, gab, destino):
     h, l = ax.get_legend_handles_labels()
     h += [Patch(color=CORES["alto"]), Patch(color=CORES["medio"], alpha=0.55)]
     l += ["hexágono H3 de risco alto (top 5%)", "risco médio (top 5-20%)"]
-    ax.legend(h, l, loc="upper center", bbox_to_anchor=(0.5, -0.01), ncol=2, fontsize=8, frameon=False)
+    ax.legend(h, l, loc="upper center", bbox_to_anchor=(0.5, -0.01), ncol=2, frameon=False)
     ax.set_aspect(1 / np.cos(np.radians(p["lat_suave"].mean())))
     ax.set_xticks([]); ax.set_yticks([])
     for sp in ax.spines.values():
@@ -351,10 +357,10 @@ def fig_velocidade(p, destino):
         a.set_xticks([]); a.set_yticks([])
         for sp in a.spines.values():
             sp.set_visible(False)
-        a.set_title(titulo, fontsize=12)
+        a.set_title(titulo)
         cb = fig.colorbar(pc, ax=a, shrink=0.7, pad=0.01)
         cb.set_label(rot)
-    fig.suptitle("Velocidade por via (hexágonos H3 res. 10, ~0,015 km²; mínimo de 3 veículos)", fontsize=13)
+    fig.suptitle("Velocidade por via (hexágonos H3 res. 10, ~0,015 km²; mínimo de 3 veículos)")
     fig.tight_layout(); fig.savefig(destino, dpi=150); plt.close(fig)
 
 
@@ -400,13 +406,17 @@ def fig_trajetoria_roubo(pontos, alertas, destino):
         ax.scatter(g["lon_suave"].iloc[-1], g["lat_suave"].iloc[-1], s=160, marker="X", color="#c0392b",
                    zorder=4, label="última posição (para a equipe de pronta-resposta)")
         hora = a["ts_inicio"].tz_convert("America/Sao_Paulo")
-        ax.set_title(f"{titulo}\n{hora:%d/%m %H:%M}, prioridade {a['prioridade']}", fontsize=11)
+        ax.set_title(f"{titulo}\n{hora:%d/%m %H:%M}, prioridade {a['prioridade']}")
         ax.set_aspect(1 / np.cos(np.radians(pontos["lat_suave"].mean())))
         ax.set_xticks([]); ax.set_yticks([])
         for sp in ax.spines.values():
             sp.set_visible(False)
-        ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.01), fontsize=8, frameon=False, ncol=2)
-    fig.tight_layout(); fig.savefig(destino, dpi=150); plt.close(fig)
+    itens = {}                                            # uma legenda só, sem repetir os itens dos dois casos
+    for ax in axs:
+        for h, rotulo in zip(*ax.get_legend_handles_labels()):
+            itens.setdefault(rotulo, h)
+    fig.legend(itens.values(), itens.keys(), loc="lower center", ncol=2, frameon=False)
+    fig.tight_layout(rect=(0, 0.14, 1, 1)); fig.savefig(destino, dpi=150); plt.close(fig)
 
 
 def fig_kalman(pontos, gab, destino, val=None):
@@ -453,7 +463,7 @@ def fig_kalman(pontos, gab, destino, val=None):
     ax.set_xlabel("leste (m)"); ax.set_ylabel("norte (m)")
     ax.set_title("Suavização do GPS numa curva: mediana x filtro de Kalman")
     ax.spines[["top", "right"]].set_visible(False)
-    ax.legend(loc="best", fontsize=8.5)
+    ax.legend(loc="best")
     fig.tight_layout(); fig.savefig(destino, dpi=150); plt.close(fig)
 
 
@@ -489,10 +499,10 @@ def fig_cercas(pontos, cercas, alertas_cerca, destino):
         ax.plot(sub.geometry.x, sub.geometry.y, "o", ms=8, mfc="white", mec="#c0392b", mew=2)
         ax.set_xlim(cx - 1500, cx + 1500); ax.set_ylim(cy - 1500, cy + 1500); ax.set_aspect("equal")
         ax.set_xticks([]); ax.set_yticks([]); ax.set_xlabel(""); ax.set_ylabel("")
-        ax.set_title(f"Base com {len(b['ids'])} veículos: {len(sub)} saída(s) de madrugada", fontsize=11)
+        ax.set_title(f"Base com {len(b['ids'])} veículos: {len(sub)} saída{'' if len(sub) == 1 else 's'} de madrugada")
         ax.plot([cx + 700, cx + 1200], [cy - 1350, cy - 1350], color="#333", lw=2)
-        ax.text(cx + 950, cy - 1300, "500 m", ha="center", fontsize=8)
-    fig.suptitle("Cercas eletrônicas aprendidas das paradas (roxo) e saídas entre 0h e 5h (vermelho)", fontsize=12.5)
+        ax.text(cx + 950, cy - 1300, "500 m", ha="center", fontsize="small")
+    fig.suptitle("Cercas eletrônicas aprendidas das paradas (roxo) e saídas entre 0h e 5h (vermelho)")
     fig.tight_layout(rect=(0, 0, 1, 0.94)); fig.savefig(destino, dpi=150); plt.close(fig)
 
 
