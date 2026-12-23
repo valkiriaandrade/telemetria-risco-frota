@@ -259,7 +259,7 @@ def fig_roubo(pontos, alertas, destino):
     ax[0].plot(hora, g["velocidade_kmh"], color="#2471a3", lw=1.6)
     ax[0].axvline(a["ts_alerta"].tz_convert("America/Sao_Paulo"), color="#c0392b", lw=1.5)
     ax[0].text(a["ts_alerta"].tz_convert("America/Sao_Paulo"), g["velocidade_kmh"].max() * 0.85,
-               "  alerta em segundos", color="#c0392b", backgroundcolor="white")
+               "alerta em segundos  ", color="#c0392b", ha="right")
     ax[0].set_ylabel("km/h")
     ax[0].set_title("Caso simulado de furto por guincho (madrugada):\no veículo anda com a ignição desligada")
     ax[1].step(hora, g["ignicao"], where="post", color="#27ae60", lw=1.8)
