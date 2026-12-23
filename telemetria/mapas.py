@@ -13,10 +13,40 @@ import matplotlib.pyplot as plt  # noqa: E402
 from .config import RELATORIO  # noqa: E402
 from .lgpd import pseudonimizar  # noqa: E402
 
+NIVEL = {"alto": "alto", "medio": "médio", "baixo": "baixo"}
 CORES = {"alto": "#c0392b", "medio": "#e67e22", "baixo": "#f4d03f"}
 # azul, para não confundir com o amarelo-laranja-vermelho das zonas de risco
 ESCALA_EXCESSO = ["#deebf7", "#6baed6", "#08306b"]
 COR_ANOMALA = "#111111"
+
+# Nomes das camadas como aparecem no painel; a legenda usa os mesmos textos para saber o que mostrar.
+C_ZONAS = "Zonas de risco"
+C_VEL = "Velocidade acima do limite"
+C_TRAJ = "Trajetos dos alertas de roubo"
+C_ALERTAS = "Alertas de roubo e furto"
+C_CERCAS = "Cercas eletrônicas das bases"
+C_ANOM = "Viagens anômalas"
+C_FREADAS = "Freadas bruscas"
+C_DBSCAN = "Pontos críticos (DBSCAN)"
+C_DESCARTE = "Pontos descartados (GPS)"
+C_GABARITO = "Cruzamentos perigosos (gabarito)"
+TIPO_ALERTA = {"silencio_em_movimento": "sinal perdido em movimento",
+               "reaparecimento_distante": "reapareceu longe de onde sumiu",
+               "movimento_sem_ignicao": "movimento com a ignição desligada"}
+MOTIVO_ANOMALIA = {"n_freada_brusca": "muitas freadas bruscas", "desvio_horario_h": "horário fora do comum",
+                   "duracao_min": "duração fora do comum", "vel_max_kmh": "velocidade máxima alta"}
+DESCARTE = {"salto": "salto de GPS", "hdop_alto": "sinal fraco (HDOP alto)"}
+TIPO_EVENTO = {"freada_brusca": "freada brusca", "arrancada_brusca": "arrancada brusca",
+               "excesso_velocidade": "excesso de velocidade"}
+
+
+def _br(x, casas=1):
+    """Número com vírgula decimal, como se escreve no Brasil."""
+    return f"{x:,.{casas}f}".replace(",", "_").replace(".", ",").replace("_", ".")
+
+
+def _tipos(grupo):
+    return ", ".join(sorted(TIPO_ALERTA.get(t, t) for t in set(grupo["tipo"])))
 FIG = RELATORIO / "figuras"
 
 
@@ -33,69 +63,71 @@ def mapa_zonas(p, ev, zonas, anom, descartados, gab=None, destino=None, alertas=
     folium.TileLayer(esri.format("Canvas/World_Light_Gray_Base"), name="Ruas (cinza claro)",
                      attr="Esri, HERE, Garmin, © OpenStreetMap contributors",
                      max_native_zoom=16, max_zoom=19, control=False).add_to(m)
-    # nomes das ruas num painel acima dos hexágonos, para continuarem legíveis; não capturam cliques
-    folium.map.CustomPane("rotulos", z_index=650, pointer_events=False).add_to(m)
+    # nomes das ruas sempre ligados, num painel acima dos hexágonos (400) e abaixo dos pinos (600);
+    # o painel não captura cliques, então as dicas dos hexágonos continuam funcionando
+    folium.map.CustomPane("rotulos", z_index=450, pointer_events=False).add_to(m)
     folium.TileLayer(esri.format("Canvas/World_Light_Gray_Reference"), name="Nomes das ruas", attr="Esri",
-                     overlay=True, control=True, max_native_zoom=16, max_zoom=19, pane="rotulos").add_to(m)
+                     overlay=True, control=False, max_native_zoom=16, max_zoom=19, pane="rotulos").add_to(m)
 
-    camada = folium.FeatureGroup(name="Zonas de risco (H3 res. 9)")
+    camada = folium.FeatureGroup(name=C_ZONAS)
     for _, z in zonas[zonas["nivel"].isin(["alto", "medio", "baixo"])].iterrows():
         borda = [list(c) for c in h3.cell_to_boundary(z["h3"])]
         folium.Polygon(
             borda, color=None, fill=True, fill_color=CORES[z["nivel"]],
             fill_opacity=0.65 if z["nivel"] != "baixo" else 0.15,
-            tooltip=(f"<b>Risco {z['nivel']}</b><br>{z['eventos']:.0f} eventos em {z['km']:.0f} km"
-                     f"<br>taxa ajustada: {z['taxa_eb_100km']:.1f} / 100 km"
-                     f"<br>risco relativo: {z['risco_relativo']:.1f}x a média"
+            tooltip=(f"<b>Risco {NIVEL[z['nivel']]}</b><br>{_br(z['eventos'], 0)} eventos em {_br(z['km'], 0)} km"
+                     f"<br>taxa ajustada: {_br(z['taxa_eb_100km'])} a cada 100 km"
+                     f"<br>{_br(z['risco_relativo'])} vezes a média"
                      f"<br>{z['veiculos']} veículos"),
         ).add_to(camada)
     camada.add_to(m)
 
-    fr = folium.FeatureGroup(name="Frenagens bruscas", show=False)
+    fr = folium.FeatureGroup(name=C_FREADAS, show=False)
     for _, e in ev[ev["tipo"] == "freada_brusca"].iterrows():
         folium.CircleMarker([e["lat"], e["lon"]], radius=3, color="#8e44ad", fill=True,
-                            tooltip=f"{e['acel_ms2']:.1f} m/s² a {e['velocidade_kmh']:.0f} km/h").add_to(fr)
+                            tooltip=f"freada de {_br(e['acel_ms2'])} m/s² a {_br(e['velocidade_kmh'], 0)} km/h").add_to(fr)
     fr.add_to(m)
 
     if ev_db is not None:
         paleta = ["#1f77b4", "#2ca02c", "#9467bd", "#8c564b", "#e377c2", "#17becf", "#bcbd22", "#d62728"]
-        db = folium.FeatureGroup(name="Pontos críticos (DBSCAN)", show=False)
+        db = folium.FeatureGroup(name=C_DBSCAN, show=False)
         for _, e in ev_db[ev_db["cluster"] >= 0].iterrows():
             folium.CircleMarker([e["lat"], e["lon"]], radius=4, color=paleta[int(e["cluster"]) % 8],
                                 fill=True, fill_opacity=0.8,
-                                tooltip=f"cluster {int(e['cluster'])} · {e['tipo']}").add_to(db)
+                                tooltip=f"grupo {int(e['cluster'])} · {TIPO_EVENTO.get(e['tipo'], e['tipo'])}").add_to(db)
         db.add_to(m)
 
-    sj = folium.FeatureGroup(name="Pontos descartados (saltos de GPS)", show=False)
+    sj = folium.FeatureGroup(name=C_DESCARTE, show=False)
     for _, d in descartados[descartados["motivo_descarte"].isin(["salto", "hdop_alto"])].head(400).iterrows():
         folium.CircleMarker([d["lat"], d["lon"]], radius=2, color="#7f8c8d",
-                            tooltip=f"{d['motivo_descarte']} (HDOP {d['hdop']})").add_to(sj)
+                            tooltip=f"{DESCARTE[d['motivo_descarte']]}, HDOP {_br(d['hdop'])}").add_to(sj)
     sj.add_to(m)
 
-    an = folium.FeatureGroup(name="Viagens anômalas", show=False)
+    an = folium.FeatureGroup(name=C_ANOM, show=False)
     pts = p[p["viagem_id"].isin(anom.loc[anom["anomala"], "viagem_id"])]
     for vid, g in pts.groupby("viagem_id"):
         info = anom.loc[anom["viagem_id"] == vid].iloc[0]
         for gt in _trechos_com_sinal(g):
             folium.PolyLine(gt[["lat_suave", "lon_suave"]].to_numpy(), color=COR_ANOMALA, weight=3, opacity=.8,
-                            tooltip=f"{vid}<br>início {info['inicio'].tz_convert('America/Sao_Paulo'):%d/%m %H:%M}"
-                                    f" (hora local)<br>motivo principal: {info['principal_motivo']}").add_to(an)
+                            tooltip=f"viagem {vid}<br>início {info['inicio'].tz_convert('America/Sao_Paulo'):%d/%m %H:%M}"
+                                    f" (horário de Brasília)<br>motivo principal: "
+                                    f"{MOTIVO_ANOMALIA.get(info['principal_motivo'], info['principal_motivo'])}").add_to(an)
     an.add_to(m)
 
     import branca.colormap as cm
     vel = velocidade_por_hex(p)
     escala = cm.LinearColormap(ESCALA_EXCESSO, vmin=0, vmax=max(vel["pct_excesso"].quantile(0.95), 1),
                                caption="% dos registros acima do limite")
-    vc = folium.FeatureGroup(name="Velocidade por via (% acima do limite)", show=False)
+    vc = folium.FeatureGroup(name=C_VEL, show=False)
     for _, r in vel.iterrows():
         folium.Polygon([list(c) for c in h3.cell_to_boundary(r["h3"])], color=None, fill=True,
                        fill_color=escala(min(r["pct_excesso"], escala.vmax)), fill_opacity=0.75,
-                       tooltip=(f"velocidade média {r['vel_media']:.0f} km/h · limite {r['limite']:.0f}"
-                                f"<br>{r['pct_excesso']:.0f}% acima do limite · {r['veiculos']} veículos")).add_to(vc)
+                       tooltip=(f"velocidade média {_br(r['vel_media'], 0)} km/h · limite {_br(r['limite'], 0)} km/h"
+                                f"<br>{_br(r['pct_excesso'], 0)}% dos registros acima do limite · {r['veiculos']} veículos")).add_to(vc)
     vc.add_to(m)
 
     if alertas is not None and len(alertas) and pontos is not None:
-        tr = folium.FeatureGroup(name="Trajetórias dos alertas de roubo", show=True)
+        tr = folium.FeatureGroup(name=C_TRAJ, show=True)
         for oc, grupo in alertas.groupby("ocorrencia_id"):
             a = grupo.iloc[0]
             g = pontos[(pontos["veiculo_id"] == a["veiculo_id"]) &
@@ -103,32 +135,32 @@ def mapa_zonas(p, ev, zonas, anom, descartados, gab=None, destino=None, alertas=
                                             grupo["ts_alerta"].max() + pd.Timedelta(minutes=30))].sort_values("ts")
             for gt in _trechos_com_sinal(g):
                 folium.PolyLine(gt[["lat_suave", "lon_suave"]].to_numpy(), color="#c0392b", weight=3,
-                                tooltip=f"{oc} · {', '.join(sorted(set(grupo['tipo'])))}").add_to(tr)
+                                tooltip=f"ocorrência {oc} · {_tipos(grupo)}").add_to(tr)
         tr.add_to(m)
 
     if alertas is not None and len(alertas):
-        sg = folium.FeatureGroup(name="Alertas de segurança (roubo/furto)")
+        sg = folium.FeatureGroup(name=C_ALERTAS)
         for oc, grupo in alertas.groupby("ocorrencia_id"):
             a = grupo.sort_values("ts_inicio").iloc[0]
             # mesma regra da fila da central: madrugada ou duas evidências diferentes = alta
             alta = (grupo["prioridade"] == "alta").any() or grupo["tipo"].nunique() >= 2
             folium.Marker([a["lat"], a["lon"]], icon=folium.Icon(color="red" if alta else "orange",
                                                                  icon="exclamation-sign"),
-                          tooltip=f"{oc} · {', '.join(sorted(set(grupo['tipo'])))}"
-                                  f"<br>{a['ts_inicio'].tz_convert('America/Sao_Paulo'):%d/%m %H:%M} (hora local)"
+                          tooltip=f"ocorrência {oc} · {_tipos(grupo)}"
+                                  f"<br>{a['ts_inicio'].tz_convert('America/Sao_Paulo'):%d/%m %H:%M} (horário de Brasília)"
                                   f"<br>prioridade {'alta' if alta else 'média'}").add_to(sg)
         for _, a in alertas.iterrows():
             folium.PolyLine([[a["lat"], a["lon"]], [a["lat_ultimo"], a["lon_ultimo"]]], color="#c0392b",
-                            weight=2, dash_array="6", tooltip=f"{a['tipo']}: {a['deslocamento_m']:.0f} m").add_to(sg)
+                            weight=2, dash_array="6", tooltip=f"sem sinal: reapareceu a {_br(a['deslocamento_m'], 0)} m de onde sumiu").add_to(sg)
         sg.add_to(m)
 
     if gab is not None:
-        gb = folium.FeatureGroup(name="Gabarito: cruzamentos perigosos simulados", show=False)
+        gb = folium.FeatureGroup(name=C_GABARITO, show=False)
         for _, h in gab["hotspots"].iterrows():
             folium.Circle([h["lat"], h["lon"]], radius=250, color="#000", weight=2, fill=False).add_to(gb)
         gb.add_to(m)
     if cercas is not None and len(cercas):
-        cf = folium.FeatureGroup(name="Cercas eletrônicas das bases (GeoPandas)", show=True)
+        cf = folium.FeatureGroup(name=C_CERCAS, show=True)
         folium.GeoJson(cercas.to_crs("EPSG:4326")[["veiculo_id", "horas_paradas", "geometry"]].to_json(),
                        style_function=lambda _: {"color": "#6c3483", "weight": 2, "fillOpacity": 0.08},
                        tooltip=folium.GeoJsonTooltip(["veiculo_id", "horas_paradas"],
@@ -136,11 +168,16 @@ def mapa_zonas(p, ev, zonas, anom, descartados, gab=None, destino=None, alertas=
         if alertas_cerca is not None:
             for _, a in alertas_cerca.iterrows():
                 folium.Marker([a["lat"], a["lon"]], icon=folium.Icon(color="purple", icon="log-out"),
-                              tooltip=f"Saída da base de madrugada: {a['veiculo_id']} "
-                                      f"{a['ts_alerta'].tz_convert('America/Sao_Paulo'):%d/%m %H:%M}").add_to(cf)
+                              tooltip=f"saída da base de madrugada: veículo {a['veiculo_id']}, "
+                                      f"{a['ts_alerta'].tz_convert('America/Sao_Paulo'):%d/%m %H:%M} (horário de Brasília)").add_to(cf)
         cf.add_to(m)
     _legenda(m, escala)
     folium.LayerControl(collapsed=False).add_to(m)
+    # o Leaflet desenha por cima a camada ligada por último; os hexágonos voltam sempre para o fundo,
+    # para não cobrir trajetos e pontos (velocidade por cima das zonas, as duas abaixo do resto)
+    m.get_root().script.add_child(folium.Element(
+        f"window.addEventListener('load', function() {{ {m.get_name()}.on('overlayadd', function() {{ "
+        f"{vc.get_name()}.bringToBack(); {camada.get_name()}.bringToBack(); }}); }});"))
     la, lo = p["lat_suave"], p["lon_suave"]
     m.fit_bounds([[la.quantile(0.01), lo.quantile(0.01)], [la.quantile(0.99), lo.quantile(0.99)]])
     m.save(destino)
@@ -186,38 +223,36 @@ def _legenda(m, escala):
         return f'<b style="display:inline-block;margin-top:6px">{txt}</b>'
 
     gradiente = ", ".join(ESCALA_EXCESSO)
-    alertas = "Alertas de segurança (roubo/furto)"
     # (camada, linhas). Os três blocos de roubo ficam juntos: pinos, trajeto com sinal, trecho sem sinal.
     blocos = [
-        ("Zonas de risco (H3 res. 9)", [
-            titulo("Zonas de risco") + '<br><span style="color:#555">eventos bruscos por 100 km, hexágono H3 res. 9</span>',
-            f"{area(CORES['alto'])} alto: 5% de maior taxa",
-            f"{area(CORES['medio'])} médio: dos 5% aos 20%",
+        (C_ZONAS, [
+            titulo("Zonas de risco") + '<br><span style="color:#555">eventos bruscos a cada 100 km, '
+            'em hexágonos H3 de resolução 9</span>',
+            f"{area(CORES['alto'])} alto: os 5% de maior taxa",
+            f"{area(CORES['medio'])} médio: entre os 5% e os 20% de maior taxa",
             f"{area(CORES['baixo'], .3)} baixo"]),
-        ("Velocidade por via (% acima do limite)", [
-            titulo("Velocidade por via") + '<br><span style="color:#555">% dos registros acima do limite + 10%, '
-            'hexágono H3 res. 10</span>',
+        (C_VEL, [
+            titulo("Velocidade acima do limite") + '<br><span style="color:#555">% dos registros mais de 10% '
+            'acima do limite da via, em hexágonos H3 de resolução 10</span>',
             f'<span style="display:inline-block;width:150px;height:10px;background:linear-gradient(to right, {gradiente})"></span>',
             f'<span style="display:inline-block;width:150px;font-size:10px">0%<span style="float:right">'
             f'{escala.vmax:.0f}% ou mais</span></span>']),
-        (alertas, [titulo("Roubo e furto"),
-                   f"{pino('#d63e2a')} alerta de prioridade alta (madrugada ou duas evidências)",
-                   f"{pino('#f69730')} alerta de prioridade média"]),
-        ("Trajetórias dos alertas de roubo", [
-            f"{linha('#c0392b')} trajeto com sinal (5 min antes a 30 min depois)"]),
-        (alertas, [f"{linha('#c0392b', '6', 2)} sem sinal: reta de onde sumiu a onde reapareceu"]),
-        ("Cercas eletrônicas das bases (GeoPandas)", [
+        (C_ALERTAS, [titulo("Roubo e furto"),
+                     f"{pino('#d63e2a')} prioridade alta (de madrugada ou com dois indícios)",
+                     f"{pino('#f69730')} prioridade média"]),
+        (C_TRAJ, [f"{linha('#c0392b')} trajeto com sinal (de 5 min antes a 30 min depois)"]),
+        (C_ALERTAS, [f"{linha('#c0392b', '6', 2)} sem sinal: linha reta entre onde o veículo sumiu e onde reapareceu"]),
+        (C_CERCAS, [
             titulo("Bases"),
-            f"{area('#6c3483', .25, '2px solid #6c3483')} cerca da base (paradas + 150 m)",
+            f"{area('#6c3483', .25, '2px solid #6c3483')} cerca da base (área de parada + 150 m)",
             f"{pino('#d252b9')} saída da base de madrugada"]),
-        ("Viagens anômalas", [titulo("Outras camadas"),
-                              f"{linha(COR_ANOMALA)} viagem anômala (Isolation Forest)"]),
-        ("Frenagens bruscas", [f"{ponto('#8e44ad', 3)} frenagem brusca"]),
-        ("Pontos críticos (DBSCAN)", [f"{ponto('#1f77b4')}{ponto('#2ca02c')} ponto crítico (DBSCAN, cor = cluster)"]),
-        ("Pontos descartados (saltos de GPS)", [f"{ponto('#7f8c8d', 2)} ponto descartado (salto, HDOP alto)"]),
-        ("Gabarito: cruzamentos perigosos simulados", [
+        (C_ANOM, [titulo("Outras camadas"), f"{linha(COR_ANOMALA)} viagem anômala (Isolation Forest)"]),
+        (C_FREADAS, [f"{ponto('#8e44ad', 3)} freada brusca"]),
+        (C_DBSCAN, [f"{ponto('#1f77b4')}{ponto('#2ca02c')} ponto crítico (DBSCAN, uma cor por grupo)"]),
+        (C_DESCARTE, [f"{ponto('#7f8c8d', 2)} ponto descartado (salto de GPS ou sinal fraco)"]),
+        (C_GABARITO, [
             '<span style="display:inline-block;width:11px;height:11px;border:2px solid #000;border-radius:50%;'
-            'margin:0 4px 0 2px;vertical-align:-2px"></span> cruzamento perigoso do gabarito (250 m)']),
+            'margin:0 4px 0 2px;vertical-align:-2px"></span> cruzamento perigoso simulado (raio de 250 m)']),
     ]
     html = ['<div id="legenda-mapa" style="position:fixed;bottom:24px;left:10px;z-index:9999;background:white;'
             'padding:6px 10px;border-radius:4px;box-shadow:0 1px 4px rgba(0,0,0,.3);font:11px/1.45 sans-serif;'
@@ -229,7 +264,7 @@ def _legenda(m, escala):
             'mais rápida no grafo viário do OpenStreetMap.</div>']
     for nome, linhas in blocos:
         html.append(f'<div class="leg-bloco" data-camada="{nome}">' + "<br>".join(linhas) + "</div>")
-    html.append('<div id="legenda-vazia" style="color:#555;margin-top:6px">Ligue uma camada no painel à direita.</div>')
+    html.append('<div id="legenda-vazia" style="color:#555;margin-top:6px">Ligue uma camada no painel à direita para ver a legenda dela.</div>')
     html.append("</div></div>")
     m.get_root().html.add_child(folium.Element("".join(html)))
     # mostra só os blocos das camadas ligadas (lê as caixas marcadas no controle de camadas)
@@ -250,6 +285,18 @@ def _legenda(m, escala):
         document.getElementById('legenda-vazia').style.display = algum ? 'none' : '';
       }
       window.addEventListener('load', function() {
+        // título do painel de camadas e textos dos botões de zoom em português
+        var lista = document.querySelector('.leaflet-control-layers-list');
+        if (lista && !document.getElementById('titulo-camadas')) {
+          var t = document.createElement('div');
+          t.id = 'titulo-camadas';
+          t.textContent = 'Camadas do mapa';
+          t.style.cssText = 'font-weight:bold;font-size:13px;margin:0 0 4px 2px';
+          lista.insertBefore(t, lista.firstChild);
+        }
+        var zi = document.querySelector('.leaflet-control-zoom-in'), zo = document.querySelector('.leaflet-control-zoom-out');
+        if (zi) { zi.title = 'Aproximar'; zi.setAttribute('aria-label', 'Aproximar'); }
+        if (zo) { zo.title = 'Afastar'; zo.setAttribute('aria-label', 'Afastar'); }
         atualiza();
         document.addEventListener('change', function(e) {
           if (e.target.closest && e.target.closest('.leaflet-control-layers')) setTimeout(atualiza, 0);
