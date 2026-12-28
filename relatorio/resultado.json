@@ -81,7 +81,7 @@
   "gold": {
     "viagens": 1192,
     "paradas": 1411,
-    "eventos": 5272,
+    "eventos": 5275,
     "hexagonos": 224,
     "motoristas": 15,
     "alertas_seguranca": 27,
@@ -93,10 +93,10 @@
     "carteira": {
       "veiculos_ano": 20000,
       "teste": 6000,
-      "sinistros": 1068,
-      "frequencia_media": 0.0534,
-      "custo_medio_sinistro": 7315.0,
-      "km_ano_mediana": 9158.0,
+      "sinistros": 1194,
+      "frequencia_media": 0.0597,
+      "custo_medio_sinistro": 7446.0,
+      "km_ano_mediana": 10990.0,
       "pct_zeros": {
         "pct_tempo_excesso": 6.8,
         "pct_km_noturno": 26.3,
@@ -104,111 +104,111 @@
       }
     },
     "gini_por_km_comportamento": {
-      "score_heuristico": 0.219,
-      "glm": 0.223,
-      "verdade": 0.24
+      "score_heuristico": 0.275,
+      "glm": 0.266,
+      "verdade": 0.286
     },
     "pct_do_gini_possivel": {
-      "score_heuristico": 91.1,
-      "glm": 93.2
+      "score_heuristico": 96.2,
+      "glm": 93.0
     },
     "lift_decil_10_sobre_1": {
-      "score_heuristico": 2.73,
-      "glm": 3.21
+      "score_heuristico": 6.75,
+      "glm": 5.57
     },
     "d2_deviance_teste": {
-      "frequencia_poisson": 0.0458,
-      "premio_tweedie": 0.075
+      "frequencia_poisson": 0.0574,
+      "premio_tweedie": 0.0807
     },
     "elasticidade_km": {
       "verdade": 0.7,
-      "glm": 0.678
+      "glm": 0.737
     },
     "atenuacao_esperada_pelo_ruido": 0.958,
     "pesos_comportamento_sugeridos_pelo_glm": {
-      "freadas_100km": 0.45,
-      "arrancadas_100km": 0.16,
-      "pct_tempo_excesso": 0.39
+      "freadas_100km": 0.54,
+      "arrancadas_100km": 0.0,
+      "pct_tempo_excesso": 0.46
     },
     "cenario_verdade_diferente_dos_pesos": {
       "pct_do_gini_possivel": {
-        "score_heuristico": 59.3,
-        "glm": 87.3
+        "score_heuristico": 64.3,
+        "glm": 83.4
       }
     },
     "pct_do_gini_possivel_em_10_sementes": {
       "principal": {
         "score_heuristico": {
-          "media": 93.7,
-          "dp": 3.8
+          "media": 96.8,
+          "dp": 2.7
         },
         "glm": {
-          "media": 94.0,
-          "dp": 4.1
+          "media": 96.7,
+          "dp": 3.2
         }
       },
       "verdade_diferente_dos_pesos": {
         "score_heuristico": {
-          "media": 54.4,
-          "dp": 11.6
+          "media": 57.1,
+          "dp": 8.7
         },
         "glm": {
-          "media": 94.3,
-          "dp": 5.5
+          "media": 91.9,
+          "dp": 5.8
         }
       }
     },
     "frota": {
-      "spearman_score_x_glm_por_km": 0.971
+      "spearman_score_x_glm_por_km": 0.975
     },
     "coeficientes": [
       {
         "variavel": "freadas_100km",
         "beta_freq_verdade": 0.3,
-        "beta_freq_glm": 0.234,
-        "razao_taxas_glm": 1.264,
+        "beta_freq_glm": 0.291,
+        "razao_taxas_glm": 1.337,
         "beta_sev_verdade": 0.0,
-        "beta_sev_glm": 0.025
+        "beta_sev_glm": 0.06
       },
       {
         "variavel": "arrancadas_100km",
         "beta_freq_verdade": 0.05,
-        "beta_freq_glm": 0.083,
-        "razao_taxas_glm": 1.086,
+        "beta_freq_glm": -0.007,
+        "razao_taxas_glm": 0.993,
         "beta_sev_verdade": 0.0,
-        "beta_sev_glm": 0.021
+        "beta_sev_glm": 0.013
       },
       {
         "variavel": "pct_tempo_excesso",
         "beta_freq_verdade": 0.2,
-        "beta_freq_glm": 0.204,
-        "razao_taxas_glm": 1.226,
+        "beta_freq_glm": 0.247,
+        "razao_taxas_glm": 1.28,
         "beta_sev_verdade": 0.2,
-        "beta_sev_glm": 0.203
+        "beta_sev_glm": 0.189
       },
       {
         "variavel": "pct_km_noturno",
         "beta_freq_verdade": 0.15,
-        "beta_freq_glm": 0.117,
-        "razao_taxas_glm": 1.125,
+        "beta_freq_glm": 0.11,
+        "razao_taxas_glm": 1.116,
         "beta_sev_verdade": 0.1,
-        "beta_sev_glm": 0.111
+        "beta_sev_glm": 0.143
       },
       {
         "variavel": "pct_km_zona_risco",
         "beta_freq_verdade": 0.1,
-        "beta_freq_glm": 0.088,
-        "razao_taxas_glm": 1.092,
+        "beta_freq_glm": 0.042,
+        "razao_taxas_glm": 1.043,
         "beta_sev_verdade": 0.0,
-        "beta_sev_glm": -0.048
+        "beta_sev_glm": -0.0
       },
       {
         "variavel": "log_km_ano",
         "beta_freq_verdade": 0.7,
-        "beta_freq_glm": 0.678,
-        "razao_taxas_glm": 1.971,
+        "beta_freq_glm": 0.737,
+        "razao_taxas_glm": 2.091,
         "beta_sev_verdade": 0.0,
-        "beta_sev_glm": -0.051
+        "beta_sev_glm": -0.035
       }
     ]
   },
@@ -285,32 +285,32 @@
     "clickhouse": {
       "linhas": [
         {
-          "tabela": "pontos",
-          "linhas": 275012
-        },
-        {
           "tabela": "h3_diario",
-          "linhas": 1406
+          "linhas": 1778
         },
         {
           "tabela": "eventos",
-          "linhas": 5272
+          "linhas": 5275
+        },
+        {
+          "tabela": "pontos",
+          "linhas": 275012
         }
       ],
       "top_hexagonos_freada": [
         {
-          "h3": "89c4498da63ffff",
-          "freadas": 65,
+          "h3": "89a8100f1a7ffff",
+          "freadas": 46,
+          "veiculos": 14
+        },
+        {
+          "h3": "89a8100f12bffff",
+          "freadas": 46,
           "veiculos": 13
         },
         {
-          "h3": "89c44912917ffff",
-          "freadas": 49,
-          "veiculos": 13
-        },
-        {
-          "h3": "89c44912993ffff",
-          "freadas": 41,
+          "h3": "89a8100f56bffff",
+          "freadas": 42,
           "veiculos": 9
         }
       ]
@@ -411,7 +411,7 @@
     "score": {
       "spearman_score_total": 0.854,
       "spearman_comportamento": 0.931,
-      "spearman_glm_sinistros_por_km": 0.814
+      "spearman_glm_sinistros_por_km": 0.843
     },
     "uso_indevido": {
       "viagens_reais": 8,
@@ -434,7 +434,7 @@
         {
           "modo": "reboque",
           "detectado": true,
-          "minutos_ate_alerta": 0.2,
+          "minutos_ate_alerta": 1.0,
           "tipos": [
             "movimento_sem_ignicao"
           ]
@@ -451,7 +451,7 @@
         {
           "modo": "reboque",
           "detectado": true,
-          "minutos_ate_alerta": 0.2,
+          "minutos_ate_alerta": 1.0,
           "tipos": [
             "movimento_sem_ignicao"
           ]
@@ -468,7 +468,7 @@
         {
           "modo": "reboque",
           "detectado": true,
-          "minutos_ate_alerta": 0.2,
+          "minutos_ate_alerta": 1.0,
           "tipos": [
             "movimento_sem_ignicao"
           ]

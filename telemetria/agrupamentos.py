@@ -29,7 +29,9 @@ MIN_AMOSTRAS = 6
 def k_distancia(ev: pd.DataFrame, k: int = MIN_AMOSTRAS) -> np.ndarray:
     """Distância (m) de cada evento até o k-ésimo vizinho, ordenada (para escolher o eps)."""
     X = np.radians(ev[["lat", "lon"]].to_numpy())
-    nn = NearestNeighbors(n_neighbors=k + 1, metric="haversine").fit(X)
+    if len(X) < 2:
+        return np.zeros(len(X))
+    nn = NearestNeighbors(n_neighbors=min(k + 1, len(X)), metric="haversine").fit(X)
     d, _ = nn.kneighbors(X)
     return np.sort(d[:, -1] * RAIO_TERRA_M)
 
@@ -37,17 +39,24 @@ def k_distancia(ev: pd.DataFrame, k: int = MIN_AMOSTRAS) -> np.ndarray:
 def agrupar_eventos(ev: pd.DataFrame, metodo: str = "dbscan", eps_m: float = EPS_M,
                     min_amostras: int = MIN_AMOSTRAS) -> pd.DataFrame:
     e = ev[ev["tipo"].isin(TIPOS)].copy()
+    if len(e) < min_amostras:                      # poucos eventos: nenhum ponto crítico possível
+        return e.assign(prob_cluster=0.0, cluster=-1, metodo=metodo)
     X = np.radians(e[["lat", "lon"]].to_numpy())
+    # ajusta numa ordem fixa (lat, lon) e devolve na ordem original: o HDBSCAN desempata distâncias
+    # iguais pela ordem das linhas (ver README, etapa 8)
+    ordem = np.lexsort((X[:, 1], X[:, 0]))
+    volta = np.argsort(ordem)
+    X = X[ordem]
     if metodo == "dbscan":
         modelo = DBSCAN(eps=eps_m / RAIO_TERRA_M, min_samples=min_amostras,
                         metric="haversine", algorithm="ball_tree").fit(X)
-        e["prob_cluster"] = np.where(modelo.labels_ >= 0, 1.0, 0.0)
+        e["prob_cluster"] = np.where(modelo.labels_[volta] >= 0, 1.0, 0.0)
     elif metodo == "hdbscan":
-        modelo = HDBSCAN(min_cluster_size=min_amostras, metric="haversine").fit(X)
-        e["prob_cluster"] = modelo.probabilities_
+        modelo = HDBSCAN(min_cluster_size=min_amostras, metric="haversine", copy=True).fit(X)
+        e["prob_cluster"] = modelo.probabilities_[volta]
     else:
         raise ValueError("metodo deve ser 'dbscan' ou 'hdbscan'")
-    e["cluster"] = modelo.labels_
+    e["cluster"] = modelo.labels_[volta]
     e["metodo"] = metodo
     return e
 
@@ -56,7 +65,8 @@ def resumo_clusters(e: pd.DataFrame, viagens_pontos: pd.DataFrame | None = None)
     """Uma linha por ponto crítico: centro, raio, nº de eventos, veículos e horários."""
     c = e[e["cluster"] >= 0]
     if c.empty:
-        return pd.DataFrame()
+        return pd.DataFrame(columns=["cluster", "metodo", "eventos", "freadas", "veiculos", "lat", "lon",
+                                     "vel_media_kmh", "raio_p90_m"])
     r = c.groupby("cluster").agg(
         metodo=("metodo", "first"), eventos=("tipo", "size"),
         freadas=("tipo", lambda s: (s == "freada_brusca").sum()),

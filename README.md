@@ -24,17 +24,17 @@ gabarito, cada etapa foi medida:
 |---|---|
 | Filtro de saltos de GPS (multipercurso) | precisão 100%, recall 97,0% |
 | Suavização do GPS (erro em relação à posição real) | bruto 4,8 m → mediana móvel 4,4 m → **Kalman + RTS 2,8 m** (p95: 9,4 → 4,8 m) |
-| Viagens reconstruídas (stay points) | 1.192 de 1.215, precisão 99,3%, recall 97,4% |
+| Viagens reconstruídas (stay points) | 1.192 detectadas para 1.215 reais; 1.184 casam (sobreposição de pelo menos 50% do tempo da viagem real): precisão 99,3%, recall 97,4% |
 | Frenagens bruscas (só GPS, 2 s) | precisão 99,7%, recall 80% (seria 68% sem a regra da frenagem dividida entre duas amostras, ver etapa 6) |
 | Arrancadas bruscas | precisão 100%, recall 73% |
-| Map matching nas **ruas reais do Ipiranga (OSM)** | limite de velocidade certo na frota (GPS já suavizado): 97,7% → **99,9%**; com GPS bruto: 93% → **98%** (5 m) e 80% → **88%** (15 m), via mais próxima → HMM |
+| Map matching nas **ruas reais do Ipiranga (OSM)** | limite de velocidade certo na frota (GPS já suavizado): 97,7% → **99,9%**; com GPS bruto: 93% → **98%** (5 m) e 80% → **88%** (15 m), via mais próxima → HMM (na frota, HMM com o rumo do GPS; só o rumo, sem HMM, já dá 99,9%) |
 | Cruzamentos perigosos (4 no gabarito) | os 4 entre as 5 primeiras posições do ranking H3 (entre 158 hexágonos publicáveis); os 4 também achados pelo DBSCAN e pelo HDBSCAN |
 | Pontos críticos: DBSCAN x HDBSCAN | DBSCAN: 12 pontos, os 4 cruzamentos nas posições 1 a 4; HDBSCAN: 27 clusters menores, os 4 cruzamentos nas posições 1, 2, 3 e 6 |
-| Score de risco x agressividade real | correlação de Spearman 0,85 (só a parte de comportamento: 0,93) |
-| Roubos simulados (3 por guincho, 3 com bloqueador) | 6 de 6 detectados pelas regras de sinal; guincho em ~12 s; bloqueador em 4 min |
+| Score de risco x agressividade real | correlação de Spearman 0,85 (IC 95% de 0,54 a 0,96, são só 15 motoristas); só a parte de comportamento: 0,93 (0,76 a 0,98). No simulador é a agressividade que gera os eventos: isto testa a medição, não o poder de prever sinistro |
+| Roubos simulados (3 por guincho, 3 com bloqueador) | 6 de 6 detectados pelas regras de sinal; guincho em ~1 min (o alerta exige 300 m de deslocamento); bloqueador em 4 min |
 | Cerca eletrônica da base (saída entre 0h e 5h) | 6 de 6 roubos e 4 de 4 usos indevidos, **nenhum alarme falso** |
 | Uso indevido de madrugada (8 viagens) | as 8 marcadas pelo Isolation Forest (24 marcadas no total); as 8 entre as 20 mais suspeitas de 1.192 |
-| Sinistros: GLM Poisson numa carteira sintética de 20 mil veículos-ano (nenhum sinistro real) | efeitos recuperados (tempo em excesso: razão de taxas 1,23 por desvio-padrão, verdade 1,22; freadas 1,26, verdade 1,35; elasticidade da km 0,68, verdade 0,70); no cenário desenhado parecido com os pesos do score, score e GLM empatam perto do Gini possível (94% ± 4 cada, em 10 sementes); quando a verdade discorda dos pesos, o score cai para 54% ± 12 e o GLM fica em 94% ± 6 |
+| Sinistros: GLM Poisson numa carteira sintética de 20 mil veículos-ano (nenhum sinistro real) | efeitos recuperados (tempo em excesso: razão de taxas 1,28 por desvio-padrão, verdade 1,22; freadas 1,34, verdade 1,35; elasticidade da km 0,74, verdade 0,70); no cenário desenhado parecido com os pesos do score, score e GLM empatam perto do Gini possível (97% ± 3 cada, em 10 sementes); quando a verdade discorda dos pesos, o score cai para 57% ± 9 e o GLM fica em 92% ± 6 |
 
 Para explorar esses resultados com gráficos e tabelas, veja o notebook de análise exploratória
 [`notebooks/01_eda_resultados.ipynb`](notebooks/01_eda_resultados.ipynb), que o GitHub mostra já executado.
@@ -43,7 +43,7 @@ Para explorar esses resultados com gráficos e tabelas, veja o notebook de anál
 
 | Tema | Onde |
 |---|---|
-| Python, POO, testes | `telemetria/` (classes `MalhaOSM`, `ModeloSinistros`, dataclasses `Limiares`, `Motorista`), `tests/` com **38 testes** (pytest) |
+| Python, POO, testes | `telemetria/` (classes `MalhaOSM`, `ModeloSinistros`, dataclasses `Limiares`, `Motorista`), `tests/` com **52 testes** (pytest) |
 | APIs | extração com retry/backoff em `extracao.py` contra a API do fornecedor (`fonte_api.py`); API de consumo em `api.py` (FastAPI) |
 | ETL e camadas | raw → bronze → silver → gold (`ingestao.py`, `limpeza.py`, `viagens.py`, `eventos.py`, ...), carga **incremental** e idempotente |
 | Parquet | bronze particionada por data; silver e gold em Parquet; leitura com DuckDB e ClickHouse |
@@ -72,7 +72,7 @@ python -m venv .venv
 pip install -r requirements.txt
 
 python -m telemetria.pipeline      # simula, extrai, processa, valida e gera o relatório (~2 min)
-python -m pytest -q                # 38 testes
+python -m pytest -q                # 52 testes
 python -m telemetria.pipeline --sem-simular --incremental   # reprocessa só o que chegou de novo
 python -m telemetria.consultas     # consultas SQL (DuckDB) direto nos Parquet
 python -m telemetria.clickhouse_carga   # esquema + consultas no ClickHouse embarcado (chdb; no Windows, ver abaixo)
@@ -83,7 +83,8 @@ uvicorn telemetria.api:app         # API em http://127.0.0.1:8000/docs
 
 Com Docker: `docker compose up --build` sobe a API, a API do fornecedor e o ClickHouse
 (`python -m telemetria.clickhouse_carga --host localhost` carrega o banco). O OSRM precisa preparar o
-grafo do Sudeste uma vez: `docker compose --profile preparo run --rm osrm-preparo` (baixa ~1 GB do Geofabrik).
+grafo do Sudeste uma vez: `docker compose --profile preparo run --rm osrm-preparo` (baixa ~1 GB do Geofabrik)
+e depois sobe com `docker compose --profile osrm up osrm`.
 O Valhalla não sobe por padrão: `docker compose --profile valhalla up valhalla` (ou `make valhalla`); na primeira
 vez ele baixa o mesmo recorte do Sudeste e constrói os tiles em `data/valhalla/`, o que demora.
 
@@ -137,7 +138,8 @@ mais provável da viagem inteira, em vez de decidir ponto a ponto.
   inteira roda nele, e o pipeline casa cada viagem com ele (`malha_osm.py`): candidatos com STRtree, distância
   pela rua tirada de uma tabela nó a nó (Dijkstra com corte de 300 m) e só o laço do Viterbi em Python,
   ~240 mil pontos de viagem em cerca de 10 s. Com o GPS já suavizado pelo Kalman, o limite certo vai de 97,7%
-  (via mais próxima) para 99,6% (HMM) e 99,9% (HMM com o rumo do GPS).
+  (via mais próxima) para 99,6% (HMM), 99,88% (via mais próxima com o rumo do GPS) e 99,91% (HMM com o rumo).
+  Ou seja, com o GPS suavizado o rumo já resolve quase tudo; o HMM faz diferença com GPS bruto.
 - Com GPS bruto (`osm.py`, viagens simuladas pela rota mais rápida, sem o Kalman) a diferença aparece mais:
   com GPS bom (5 m), o limite certo sobe de 93% para 98% e a via certa de 89% para 94%; com GPS ruim de
   cânion urbano (15 m), o limite certo sobe de 80% para 88%.
@@ -167,14 +169,15 @@ o recall vai a 85%, mas surgem 50 falsos positivos (frenagens normais em semáfo
 **7. Zonas de risco H3 (`zonas.py`) e a comparação com S2 e Geohash (`grades.py`).** Hexágonos de
 resolução 9 (~0,1 km²). Taxa = eventos por 100 km rodados dentro do hexágono, ajustada por **bayesiano
 empírico** (Poisson-Gama): hexágono com pouca exposição é puxado para a média, a mesma ideia da
-credibilidade atuarial. Só são publicados hexágonos com ≥ 5 km e ≥ 3 veículos distintos.
+credibilidade atuarial. O peso da média (k = 20 km) é fixado à mão, e "risco alto" é relativo: os 5% de maior taxa
+da própria área. Só são publicados hexágonos com ≥ 5 km e ≥ 3 veículos distintos.
 Por que H3? Comparando nas mesmas frenagens (`relatorio/grades_h3_s2_geohash.csv`):
 
-| Grade | Área média | Vizinhos | Cruzamentos perigosos no top 10 |
+| Grade | Área média | Vizinhos | Cruzamentos a até 300 m do centro de uma célula do top 10 |
 |---|---|---|---|
 | H3 res 9 | 0,106 km² | 6, todos à mesma distância | 4 de 4 |
 | S2 nível 15 | 0,065 km² | 8 (lado ≠ diagonal) | 4 de 4 |
-| Geohash 6 | 0,684 km² | 8 (lado ≠ diagonal) | 2 de 4 (célula grande demais) |
+| Geohash 6 | 0,684 km² | 8 (lado ≠ diagonal) | 2 de 4 (célula grande: o centro fica longe; contando o cruzamento dentro da célula são 4 de 4) |
 | Geohash 7 | 0,021 km² | 8 (lado ≠ diagonal) | 4 de 4 |
 
 Todas acham os pontos críticos na escala certa. O H3 ganha na suavização entre vizinhos (anel de
@@ -184,7 +187,8 @@ tem saltos de escala grandes (×32 por nível) e vizinhos com prefixos diferente
 **8. Pontos críticos por densidade: DBSCAN x HDBSCAN (`agrupamentos.py`).** Os dois rodam com métrica
 haversine sobre os mesmos eventos bruscos. O H3 diz *qual a taxa de cada pedaço fixo do mapa*; os
 algoritmos de densidade dizem *onde os eventos se amontoam*, com o formato real.
-- **DBSCAN** precisa de um raio: eps = 120 m, escolhido no joelho do gráfico de k-distância.
+- **DBSCAN** precisa de um raio: eps = 120 m, escolhido com apoio do gráfico de k-distância (de 60 a 160 m os 4
+  cruzamentos seguem no topo; com 200 m, dois se perdem).
 - **HDBSCAN** não precisa de eps (só do tamanho mínimo do cluster) e lida com regiões de densidades
   diferentes, construindo a hierarquia de clusters e ficando com os mais estáveis.
 
@@ -198,7 +202,10 @@ algoritmos de densidade dizem *onde os eventos se amontoam*, com o formato real.
 
 Nas ruas reais os eventos se concentram nas avenidas e os dois agrupam a mesma fração deles. O DBSCAN junta
 trechos vizinhos em poucos pontos maiores e pôs os 4 cruzamentos no topo. O HDBSCAN separa mais clusters,
-mais compactos, que coincidem mais com os hexágonos H3 de risco alto, mas deixou um cruzamento em 6º. Para
+mais compactos, mas deixou um cruzamento em 6º; a diferença de coincidência com o H3 não é conclusiva (4 de 12
+x 14 de 27). O HDBSCAN também é sensível a empates de distância: com os mesmos eventos, outra ordem das linhas
+ou outro ambiente pode levar a 22 clusters em vez de 27 (o código fixa a ordem das linhas; os 4 cruzamentos ficam
+entre os 6 primeiros nos dois casos). O DBSCAN deu 12 em todas as ordens testadas. Para
 uma lista curta de pontos a fiscalizar, o DBSCAN com eps calibrado prioriza melhor; o HDBSCAN compensa
 num mapa detalhado e quando a densidade muda muito entre regiões (centro x periferia) e não existe um eps único. A figura 6 mostra os dois lado a lado. DBSCAN também agrupa as
 **paradas** em locais habituais (depósitos, clientes).
@@ -231,8 +238,8 @@ não há sinistro para modelar. Então o pipeline monta uma **carteira sintétic
 
 Em cima dela, três GLMs com ligação log (scikit-learn), com log(1 + indicador) padronizado e log(km/ano):
 - **frequência**: nº de sinistros ~ Poisson. `exp(coeficiente)` é a razão de taxas: tempo em excesso +1
-  desvio-padrão → 1,23x mais sinistros (verdade 1,22x); freadas → 1,26x (verdade 1,35x; freadas, arrancadas
-  e excesso são muito correlacionados, e o GLM divide o efeito entre eles). A elasticidade da km saiu 0,68
+  desvio-padrão → 1,28x mais sinistros (verdade 1,22x); freadas → 1,34x (verdade 1,35x). São números de um
+  sorteio só: com outra semente eles oscilam. A elasticidade da km saiu 0,74
   (verdade 0,70): dobrar a km não dobra o risco;
 - **severidade**: custo médio por sinistro ~ Gama, só nas apólices com sinistro, com peso = nº de sinistros;
 - **prêmio puro**: custo total ~ Tweedie (p = 1,5), que junta a massa de zeros e a cauda do custo num modelo
@@ -243,9 +250,9 @@ A comparação com o score usa só a parte de **comportamento** (o GLM sem o ter
 usa a km), por km rodado e no conjunto de teste (30%). A métrica é o Gini da curva de Lorenz dividido pelo
 Gini da própria verdade (o "Gini possível"); o lift da figura 12 usa decis com a mesma km cada. Uma carteira só é um sorteio, então o resultado é
 a média de 10 sementes. No cenário principal os efeitos verdadeiros foram escolhidos parecidos com os pesos
-do score, **por isso o score vai bem**: score e GLM empatam (94% ± 4 do Gini possível cada). No cenário em
+do score, **por isso o score vai bem**: score e GLM empatam (97% ± 3 do Gini possível cada). No cenário em
 que a verdade discorda dos pesos (noite e zonas de risco pesam mais que freadas), o score cai para
-54% ± 12 e o GLM fica em 94% ± 6, porque aprende os pesos com os sinistros.
+57% ± 9 e o GLM fica em 92% ± 6, porque aprende os pesos com os sinistros.
 
 Conclusão honesta: isso valida o **método**, não os pesos, e nenhum sinistro real foi usado. Com sinistros
 reais, a carteira sintética dá lugar à tabela de apólices x sinistros, com a exposição de cada apólice em
@@ -254,7 +261,7 @@ anos (o código hoje supõe 1 ano por linha). Saídas: a figura 12 e
 motorista da frota).
 
 **12. Alertas de segurança (`seguranca.py`).** Movimento com ignição desligada (guincho/prancha);
-silêncio por 200 s de quem andava no último minuto (possível bloqueador de sinal; o bloqueador pode ser
+silêncio por 200 s de quem andava no último minuto, mesmo que o sinal ainda não tenha voltado (possível bloqueador de sinal; o bloqueador pode ser
 ligado com o carro parado num semáforo); reaparecimento a mais de 1 km de onde sumiu. Alertas do mesmo
 veículo a menos de 30 min viram uma ocorrência só.
 
@@ -265,7 +272,8 @@ camadas (zonas, velocidade por via, cercas, trajetórias de roubo, DBSCAN...), G
 **14. ClickHouse (`clickhouse/`).** Para o volume real (centenas de milhares de rastreadores, centenas de
 milhões de pontos por dia): tabela `MergeTree` particionada por mês e ordenada por `(veiculo_id, ts)`,
 que é a leitura da central ("a trilha deste veículo agora"); codecs `DoubleDelta`/`Gorilla` para tempo e
-coordenadas; a célula H3 calculada na inserção (`geoToH3`); e uma *materialized view* que mantém o agregado
+coordenadas; a célula H3 calculada na inserção (`geoToH3`, cuja ordem
+dos argumentos mudou na versão 25.5: a carga confere a do motor contra a biblioteca `h3`); e uma *materialized view* que mantém o agregado
 diário por hexágono, para o mapa de risco não varrer os pontos brutos. TTL de 5 anos para a retenção.
 O esquema e as consultas (lacunas de sinal com função de janela, km por dia com `geoDistance`) rodam no
 CI com o chdb, o ClickHouse embarcado.
@@ -280,7 +288,9 @@ seguro porque cada etapa é idempotente. O GitHub Actions roda os testes e o pip
   eventos e ruído do GPS são simulados, para ter o gabarito que mede cada etapa. O grafo aqui é não
   direcionado (sem mão de direção), então uma rota simulada pode usar uma rua de mão única no sentido
   errado. A grade sintética (`malha.py`) ficou só como laboratório do teste unitário do HMM.
-- **Frenagem só por GPS a cada 2 s ainda perde ~1/4 dos eventos curtos.** Rastreadores com
+  O simulador separa bem o normal do brusco (desaceleração normal até 2,6 m/s², brusca a partir de 4,5) e o
+  Kalman usa o mesmo modelo de ruído do simulador: as precisões perto de 100% e o ganho do Kalman são um teto otimista.
+- **Frenagem só por GPS a cada 2 s ainda perde ~1/5 das freadas e ~1/4 das arrancadas.** Rastreadores com
   acelerômetro (10–100 Hz) resolvem; o pipeline aceita o evento vindo do dispositivo. Os limiares da
   regra de frenagem dividida foram calibrados no simulador e precisam ser validados com eventos
   confirmados por acelerômetro.
@@ -290,10 +300,10 @@ seguro porque cada etapa é idempotente. O GitHub Actions roda os testes e o pip
   distribuições da carteira vêm de só 15 motoristas, e o cenário principal foi desenhado parecido com os
   pesos do score.
 - **Alertas de roubo** já têm falso positivo na simulação: 9 das 15 ocorrências são buracos de sinal
-  simulados (túneis) no meio do dia, e 4 delas sobem para prioridade alta porque o veículo reaparece a mais
+  simulados (túneis) fora da madrugada, e 4 delas sobem para prioridade alta porque o veículo reaparece a mais
   de 1 km. Em dados reais haverá mais (garagem subterrânea, área de sombra); os limiares devem ser ajustados
   com o histórico de ocorrências confirmadas, e um mapa das áreas de sombra conhecidas tira boa parte deles.
-- **Escala.** Pandas aqui; com 230 mil veículos transmitindo, o mesmo desenho vai para processamento por
+- **Escala.** Pandas aqui; com 200 mil veículos transmitindo, o mesmo desenho vai para processamento por
   partição (data/veículo) em Spark ou Polars, ClickHouse como armazenamento analítico e alertas em streaming.
 - **O DAG do Airflow, o OSRM e o Valhalla não rodam no CI** (precisam de servidor e do grafo do OSM); os
   clientes OSRM e Valhalla são testados com respostas gravadas.
@@ -301,9 +311,11 @@ seguro porque cada etapa é idempotente. O GitHub Actions roda os testes e o pip
 ## Privacidade (LGPD)
 
 - Pseudonimização na entrada; a tabela de-para fica fora do data lake (`data/cofre/`, fora do Git).
-- Minimização: a gold não guarda placa nem nome; mapas públicos só com dados agregados em H3.
+- Minimização: a gold não guarda placa nem nome; com dados reais, um mapa público teria só as camadas agregadas em H3.
 - k-anonimato nas zonas: hexágono só é publicado com pelo menos 3 veículos distintos.
-- Localização de paradas recorrentes (e as cercas de base) pode revelar endereço: fica na camada restrita.
+- Localização de paradas recorrentes (e as cercas de base) pode revelar endereço: com dados reais fica na camada restrita.
+- Aqui as paradas, cercas, viagens e trajetos estão no Git e no mapa só porque a frota é simulada; com dados reais, ficariam fora dos dois.
+- A API não tem autenticação e, sem `TELEMETRIA_CHAVE_HMAC`, os pseudônimos usam uma chave de desenvolvimento pública: as duas coisas precisam mudar em produção.
 - Retenção definida no banco (TTL no ClickHouse); prazos finais a combinar com o jurídico.
 
 ## Estrutura
@@ -316,12 +328,12 @@ clickhouse/      esquema (MergeTree, materialized view) e consultas
 sql/             consultas DuckDB
 notebooks/       análise exploratória dos resultados (Jupyter, já executado)
 orquestracao/    DAG do Airflow
-tests/           38 testes (unidade, ponta a ponta, API, extração, incremental, ClickHouse, OSRM, Valhalla, GLM)
+tests/           52 testes (unidade, ponta a ponta, API, extração, incremental, ClickHouse, OSRM, Valhalla, GLM)
 data/osm/        vias do Ipiranga (OpenStreetMap via Overture, ODbL)
 data/gold/       tabelas finais (Parquet) e camadas geográficas (GeoPackage, GeoJSON)
 relatorio/       mapa, figuras e métricas geradas
 ```
 
-Todos os limiares de negócio ficam em `telemetria/config.py`, num lugar só, para serem discutidos e versionados.
+Os principais limiares de negócio ficam em `telemetria/config.py`; os específicos (alertas, cercas, DBSCAN de eventos) ficam no topo de cada módulo.
 
 Dados de vias © colaboradores do OpenStreetMap, licença ODbL, distribuídos pela Overture Maps Foundation.

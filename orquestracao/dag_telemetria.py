@@ -29,10 +29,12 @@ def telemetria_risco_frota():
     def extrair(data_interval_start=None):
         import httpx, os
         from telemetria import extracao
-        dia = data_interval_start.in_timezone("UTC").to_date_string()
+        # os arquivos do fornecedor são por dia UTC: o dia local (UTC-3) termina no arquivo do dia seguinte
+        ini = data_interval_start.in_timezone("America/Sao_Paulo")
+        dias = [ini.to_date_string(), ini.add(days=1).to_date_string()]
         with httpx.Client(base_url=os.environ["TELEMETRIA_API_URL"], timeout=60,
                           headers={"Authorization": f"Bearer {os.environ['TELEMETRIA_API_TOKEN']}"}) as c:
-            return extracao.extrair(c, dias=[dia])
+            return extracao.extrair(c, dias=dias)
 
     @task
     def ingerir_incremental(_):
@@ -42,7 +44,7 @@ def telemetria_risco_frota():
     @task
     def silver_gold(_):
         from telemetria.pipeline import rodar
-        res = rodar(simular_dados=False, gerar_mapas=False, com_osm=False, com_clickhouse=False)
+        res = rodar(simular_dados=False, incremental=True, gerar_mapas=False, com_osm=False, com_clickhouse=False)
         return res["gold"]
 
     @task

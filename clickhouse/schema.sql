@@ -6,7 +6,7 @@
 
 CREATE DATABASE IF NOT EXISTS telemetria;
 
--- 1) Pontos de GPS (camada silver). ~230 mil rastreadores x 1 ponto/30 s = ~660 milhões/dia.
+-- 1) Pontos de GPS (camada silver). ~200 mil rastreadores x 1 ponto/30 s = ~576 milhões/dia.
 CREATE TABLE IF NOT EXISTS telemetria.pontos
 (
     veiculo_id      LowCardinality(String),      -- pseudonimizado (HMAC), nunca a placa
@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS telemetria.pontos
     hdop            Float32,
     ignicao         UInt8,
     viagem_id       Nullable(String),
-    h3_9            UInt64 MATERIALIZED geoToH3(lon, lat, 9)   -- calculado na inserção
+    h3_9            UInt64 MATERIALIZED geoToH3(lon, lat, 9)   -- calculado na inserção; (lon, lat) até o ClickHouse 25.4, clickhouse_carga.py ajusta
 )
 ENGINE = MergeTree
 PARTITION BY toYYYYMM(ts)

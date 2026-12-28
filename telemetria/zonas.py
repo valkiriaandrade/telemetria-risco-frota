@@ -9,6 +9,8 @@ Solução: estimador bayesiano empírico (Poisson-Gama), o mesmo raciocínio da
 "credibilidade" dos atuários de seguros: a taxa de cada hexágono é puxada para a média
 da área na proporção inversa da exposição.
     taxa_eb = (eventos + k * taxa_global) / (km + k)
+k = 20 km é fixado à mão (por máxima verossimilhança daria menos, ou seja, menos encolhimento).
+"Alto" é relativo: os 5% de maior taxa entre os hexágonos publicados da própria área.
 Só publicamos hexágonos com exposição mínima e pelo menos 3 veículos distintos (LGPD).
 """
 from __future__ import annotations
@@ -40,12 +42,14 @@ def zonas_de_risco(p: pd.DataFrame, ev: pd.DataFrame, res: int = L.h3_res,
     taxa_global = z["eventos"].sum() / z["km"].sum()
     z["taxa_bruta_100km"] = 100 * z["eventos"] / z["km"].replace(0, np.nan)
     z["taxa_eb_100km"] = 100 * (z["eventos"] + k_km * taxa_global) / (z["km"] + k_km)
-    z["risco_relativo"] = z["taxa_eb_100km"] / (100 * taxa_global)
+    z["risco_relativo"] = z["taxa_eb_100km"] / (100 * taxa_global) if taxa_global > 0 else 1.0
     z["publicavel"] = (z["km"] >= L.h3_min_exposicao_km) & (z["veiculos"] >= L.h3_min_veiculos)
     pub = z["publicavel"]
     q95, q80 = z.loc[pub, "taxa_eb_100km"].quantile([0.95, 0.80])
     z["nivel"] = np.select([~pub, z["taxa_eb_100km"] >= q95, z["taxa_eb_100km"] >= q80],
                            ["sem_dados_suficientes", "alto", "medio"], "baixo")
+    if not taxa_global > 0:                         # nenhum evento na área: não há hexágono de risco
+        z.loc[pub, "nivel"] = "baixo"
     centro = [h3.cell_to_latlng(c) for c in z.index]
     z["lat"] = [c[0] for c in centro]
     z["lon"] = [c[1] for c in centro]

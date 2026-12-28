@@ -25,7 +25,8 @@ import pandas as pd
 
 from . import (agrupamentos, anomalias, avaliacao, cercas, eventos, extracao, grades, ingestao, limpeza, score,
                seguranca, sinistros, viagens, zonas)
-from .config import GOLD, RELATORIO, SILVER, DADOS
+from .config import FUSO_LOCAL, GOLD, RELATORIO, SILVER, DADOS
+from .lgpd import pseudonimizar
 from .simulador import simular
 
 log = logging.getLogger("telemetria")
@@ -40,6 +41,15 @@ def _etapa(nome):
         def __exit__(self, *a):
             log.info("  %s concluída em %.1f s", nome, time.perf_counter() - self.t)
     return _T()
+
+
+def _limpar_simulacao_anterior():
+    """Frota nova, extração do zero: senão a marca d'água antiga mantém no raw dias de outra simulação."""
+    for pasta in (DADOS / "fonte_rastreador", DADOS / "raw"):
+        for arq in pasta.glob("telemetria_*.csv.gz"):
+            arq.unlink()
+    for nome in ("extracao.json", "ingestao.json"):
+        (DADOS / "estado" / nome).unlink(missing_ok=True)
 
 
 def _extrair_da_api_simulada(pct_falha=0.05):
@@ -60,6 +70,7 @@ def rodar(n_veiculos=15, n_dias=10, seed=42, simular_dados=True, gerar_mapas=Tru
         p.mkdir(parents=True, exist_ok=True)
     gab = None
     if simular_dados:
+        _limpar_simulacao_anterior()
         with _etapa("simulação da frota"):
             raw, gab = simular(n_veiculos=n_veiculos, n_dias=n_dias, seed=seed)
             ingestao.salvar_raw(raw, DADOS / "fonte_rastreador")     # o que o fornecedor tem
@@ -128,7 +139,7 @@ def rodar(n_veiculos=15, n_dias=10, seed=42, simular_dados=True, gerar_mapas=Tru
         tab_score = score.score_motoristas(tab_viagens, km_zona)
 
     with _etapa("sinistros: GLM Poisson, Gama e Tweedie (carteira sintética)"):
-        dias_obs = max(1, pd.to_datetime(tab_viagens["inicio"]).dt.date.nunique())
+        dias_obs = max(1, pd.to_datetime(tab_viagens["inicio"]).dt.tz_convert(FUSO_LOCAL).dt.date.nunique())
         res_sin, tab_sin, decis_sin, coef_sin = sinistros.avaliar(tab_score, n_dias=dias_obs)
         res_sin["coeficientes"] = coef_sin.to_dict(orient="records")
 
@@ -148,7 +159,7 @@ def rodar(n_veiculos=15, n_dias=10, seed=42, simular_dados=True, gerar_mapas=Tru
                   "lon_suave", "velocidade_kmh", "acel_ms2", "limite_kmh", "em_excesso"]] \
             .to_parquet(SILVER / "pontos_viagem.parquet", index=False)
 
-    extras = {"geopackage": str(gpkg.relative_to(DADOS.parent)), "grades": tab_grades.to_dict(orient="records")}
+    extras = {"geopackage": gpkg.relative_to(DADOS.parent).as_posix(), "grades": tab_grades.to_dict(orient="records")}
     if com_clickhouse:
         try:
             from . import clickhouse_carga
@@ -184,6 +195,9 @@ def rodar(n_veiculos=15, n_dias=10, seed=42, simular_dados=True, gerar_mapas=Tru
         gab_dir = DADOS / "gabarito"
         if gab_dir.exists():
             gab = {f.stem: pd.read_parquet(f) for f in gab_dir.glob("*.parquet")}
+    if gab is not None and not {pseudonimizar(x, "V") for x in gab["motoristas"]["placa"]} >= set(pontos["veiculo_id"]):
+        log.warning("o gabarito em data/gabarito não é desta frota: validação pulada")
+        gab = None
     if gab is not None:
         with _etapa("avaliação contra o gabarito"):
             resultado["validacao"] = avaliacao.avaliar(gab, descartados, tab_viagens, ev,

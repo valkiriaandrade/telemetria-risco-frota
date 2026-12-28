@@ -10,7 +10,8 @@ H3 x S2 x Geohash: três jeitos de indexar o espaço em células, comparados nos
                     indexar com um B-tree comum, LIKE 'abc%'), mas a célula muda de forma com a
                     latitude e vizinhos podem ter prefixos totalmente diferentes (bordas).
 Comparamos, na resolução mais parecida com a H3 res 9 (~0,1 km²): número de células, área média,
-variação da área e se o ponto crítico (hotspot) verdadeiro cai na célula com mais freadas.
+variação da área e se há uma célula do top 10 de freadas com o CENTRO a até 300 m do ponto crítico
+(hotspot) verdadeiro. Esse critério penaliza células grandes, cujo centro pode ficar longe do ponto.
 """
 from __future__ import annotations
 

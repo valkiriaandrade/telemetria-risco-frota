@@ -285,7 +285,7 @@ def simular(n_veiculos=15, n_dias=10, inicio="2026-11-03", seed=42, intervalo_s=
     #   "jammer": bloqueador de sinal, o rastreador fica mudo e reaparece longe
     roubos_rows = []
     t_fim_periodo = int((dia0 + pd.Timedelta(days=n_dias + 1, hours=3 + FUSO_OFFSET_H)).timestamp())
-    for k, idx in enumerate(rng.choice(n_veiculos, 6, replace=False)):
+    for k, idx in enumerate(rng.choice(n_veiculos, min(6, n_veiculos), replace=False)):
         m = motoristas[int(idx)]
         modo = "reboque" if k % 2 == 0 else "jammer"
         t = t_fim_periodo + int(rng.integers(0, 7200))

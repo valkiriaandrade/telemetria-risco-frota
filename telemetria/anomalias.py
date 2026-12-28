@@ -49,19 +49,20 @@ def viagens_anomalas(viagens: pd.DataFrame, paradas: pd.DataFrame,
     h_tip = (np.degrees(np.arctan2(tip["s"], tip["c"])) / 15) % 24
     v["desvio_horario_h"] = _desvio_circular(v["hora_inicio"], v["motorista_id"].map(h_tip))
     # raridade do horário: % das viagens do próprio motorista que começam a mais de 1,5 h desta
-    def _raridade(g):
-        h = g["hora_inicio"].to_numpy()
-        d = _desvio_circular(h[:, None], h[None, :])
-        return pd.Series(100 * (d > 1.5).mean(axis=1), index=g.index)
-    v["raridade_horario"] = v.groupby("motorista_id", group_keys=False)[["hora_inicio"]].apply(_raridade)
+    def _raridade(horas):
+        h = horas.to_numpy()
+        return 100 * (_desvio_circular(h[:, None], h[None, :]) > 1.5).mean(axis=1)
+    v["raridade_horario"] = v.groupby("motorista_id")["hora_inicio"].transform(_raridade)
     v["pct_km_noturno"] = 100 * v["km_noturno"] / v["km"].replace(0, np.nan)
 
     # a viagem termina num local habitual? (parada mais próxima do fim, até 150 m)
     hab = paradas[paradas["local_habitual"]]
     from sklearn.neighbors import BallTree
-    arvore = BallTree(np.radians(hab[["lat", "lon"]].to_numpy()), metric="haversine")
-    dist, _ = arvore.query(np.radians(v[["lat_fim", "lon_fim"]].to_numpy()), k=1)
-    v["fim_em_local_raro"] = (dist[:, 0] * RAIO_TERRA_M > 150).astype(int)
+    v["fim_em_local_raro"] = 1                      # sem nenhum local habitual, todo fim é raro
+    if len(hab):
+        arvore = BallTree(np.radians(hab[["lat", "lon"]].to_numpy()), metric="haversine")
+        dist, _ = arvore.query(np.radians(v[["lat_fim", "lon_fim"]].to_numpy()), k=1)
+        v["fim_em_local_raro"] = (dist[:, 0] * RAIO_TERRA_M > 150).astype(int)
 
     X = v[ATRIBUTOS].fillna(0).to_numpy()
     X = RobustScaler().fit_transform(X)
