@@ -291,9 +291,7 @@ def avaliar(frota: pd.DataFrame, n: int = 20_000, n_dias: int = 10, seed: int = 
 
 
 def figura(decis: pd.DataFrame, coef: pd.DataFrame, resumo: dict, destino) -> None:
-    import matplotlib
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
+    from .mapas import plt   # backend Agg e fontes das figuras do relatório
 
     fig, ax = plt.subplots(1, 2, figsize=(12, 4.6), gridspec_kw={"width_ratios": [1.3, 1]})
     x = decis["decil"].to_numpy()
@@ -302,21 +300,22 @@ def figura(decis: pd.DataFrame, coef: pd.DataFrame, resumo: dict, destino) -> No
               label=f"score atual ({pct['score_heuristico']:.0f}% do Gini possível)")
     ax[0].bar(x + 0.2, decis["glm"], 0.4, color="#2471a3", label=f"GLM Poisson ({pct['glm']:.0f}% do Gini possível)")
     ax[0].set_xticks(x)
-    ax[0].set_xlabel("decil de risco previsto, cada um com 10% da km (1 = menor, 10 = maior)")
-    ax[0].set_ylabel("sinistros observados por 100 mil km")
+    ax[0].set_xlabel("decil de risco previsto, cada um com 10% da km\n(1 = menor, 10 = maior)")
+    ax[0].set_ylabel("sinistros observados\npor 100 mil km")
     ax[0].set_title("Quem o modelo aponta sinistra mais? (amostra de teste)")
-    ax[0].legend(frameon=False, fontsize=8)
+    ax[0].set_ylim(0, 1.4 * decis[["score_heuristico", "glm"]].to_numpy().max())   # folga para a legenda
+    ax[0].legend(frameon=False, loc="upper left")
 
     c = coef.iloc[:-1]
     y = np.arange(len(c))
     ax[1].barh(y + 0.2, np.exp(c["beta_freq_verdade"]), 0.4, color="#bdc3c7", label="verdade da simulação")
     ax[1].barh(y - 0.2, c["razao_taxas_glm"], 0.4, color="#2471a3", label="estimado pelo GLM")
     ax[1].axvline(1, color="k", lw=0.8)
-    ax[1].set_yticks(y, c["variavel"], fontsize=8)
+    ax[1].set_yticks(y, c["variavel"])
     ax[1].set_xlim(0.8, max(1.45, float(c["razao_taxas_glm"].max()) + 0.05))
     ax[1].set_xlabel("razão de taxas por +1 desvio-padrão")
     ax[1].set_title("Efeito de cada indicador na frequência")
-    ax[1].legend(frameon=False, fontsize=8, loc="upper right")
+    ax[1].legend(frameon=False, loc="upper center", bbox_to_anchor=(0.5, -0.22), ncol=2)  # fora das barras
     for a in ax:
         a.spines[["top", "right"]].set_visible(False)
     fig.tight_layout(); fig.savefig(destino, dpi=150); plt.close(fig)
