@@ -45,7 +45,10 @@ def _get(cliente: httpx.Client, url: str, params=None, tentativas=6, base_s=0.5,
             if r.status_code not in REPETIVEIS:
                 raise ErroDeExtracao(f"{url} {params}: HTTP {r.status_code} {r.text[:200]}")
             erro = f"HTTP {r.status_code}"
-            espera = float(r.headers.get("Retry-After", base_s * 2 ** k))
+            try:
+                espera = float(r.headers.get("Retry-After", ""))
+            except ValueError:                                   # sem cabeçalho, ou em formato de data
+                espera = base_s * 2 ** k
         espera *= 1 + random.random() * 0.25                     # jitter: não sincroniza os retries
         log.warning("tentativa %d falhou (%s), nova tentativa em %.1f s", k + 1, erro, espera)
         _get.retries += 1
@@ -75,7 +78,7 @@ def extrair(cliente: httpx.Client, destino: Path = RAW, estado_arq: Path = ESTAD
         df = pd.concat(partes, ignore_index=True)
         final = destino / f"telemetria_{dia}.csv.gz"
         tmp = final.with_suffix(".tmp")
-        df.to_csv(tmp, index=False, compression="gzip")
+        df.to_csv(tmp, index=False, compression={"method": "gzip", "mtime": 1})   # mesmo dado, mesmo hash
         os.replace(tmp, final)                                   # rename atômico
         linhas += len(df)
         if dia != ultimo and dia not in estado["dias_completos"]:

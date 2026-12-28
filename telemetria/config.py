@@ -32,7 +32,7 @@ class Limiares:
     freada_brusca_ms2: float = -3.5       # desaceleração (m/s²) que caracteriza frenagem brusca
     # Frenagem curta (~2 s) que começa no instante de uma amostra se divide entre dois intervalos
     # de 2 s e nenhum deles passa de -3,5. Regra extra: média dos dois intervalos <= -2,4 m/s²
-    # e cada um <= -1,8 m/s². No gabarito: recall 64% -> 77% sem nenhum falso positivo.
+    # e cada um <= -1,8 m/s². No gabarito: recall 68% -> 80% sem falso positivo novo.
     freada_brusca_4s_ms2: float = -2.4
     freada_brusca_parcial_ms2: float = -1.8
     arrancada_brusca_ms2: float = 3.2     # aceleração (m/s²) que caracteriza arrancada brusca

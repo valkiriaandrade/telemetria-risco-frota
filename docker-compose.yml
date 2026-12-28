@@ -4,8 +4,9 @@
 #   clickhouse  banco colunar para o volume real         http://localhost:8123
 #   osrm        map matching no grafo do OSM (SP)        http://localhost:5000
 #   valhalla    map matching com limite por trecho (OSM) http://localhost:8002
-# O OSRM precisa preparar o grafo na primeira vez (perfil "osrm-preparo"):
+# O OSRM precisa preparar o grafo na primeira vez (perfil "preparo") e só depois sobe:
 #   docker compose --profile preparo run --rm osrm-preparo
+#   docker compose --profile osrm up osrm
 # O Valhalla não sobe por padrão (a primeira execução baixa o OSM e constrói os tiles):
 #   docker compose --profile valhalla up valhalla
 services:
@@ -58,6 +59,7 @@ services:
 
   osrm:
     image: osrm/osrm-backend:latest
+    profiles: ["osrm"]                # só sobe depois do preparo, senão falha sem o grafo
     ports: ["5000:5000"]
     volumes: ["./data/osrm:/dados"]
     command: ["osrm-routed", "--algorithm", "mld", "--max-matching-size", "5000", "/dados/sudeste-latest.osrm"]

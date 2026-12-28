@@ -24,6 +24,9 @@ from .config import LIMIARES as L
 from . import malha_osm
 
 
+LACUNA_MAX_EPISODIO_S = 10      # buraco de sinal maior que isso encerra o episódio (não se sabe o que houve nele)
+
+
 def _episodios(flag: np.ndarray, t: np.ndarray, grupo: np.ndarray, min_s: float):
     """Agrupa pontos consecutivos marcados em episódios; devolve (ini, fim) dos que duram >= min_s."""
     eps = []
@@ -32,7 +35,8 @@ def _episodios(flag: np.ndarray, t: np.ndarray, grupo: np.ndarray, min_s: float)
     while i < n:
         if flag[i]:
             j = i
-            while j + 1 < n and flag[j + 1] and grupo[j + 1] == grupo[i]:
+            while (j + 1 < n and flag[j + 1] and grupo[j + 1] == grupo[i]
+                   and t[j + 1] - t[j] <= LACUNA_MAX_EPISODIO_S):
                 j += 1
             if t[j] - t[i] + 2 >= min_s:  # +2 s: o último ponto representa o intervalo seguinte
                 eps.append((i, j))

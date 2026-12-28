@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import shutil
 from pathlib import Path
 
 import numpy as np
@@ -45,7 +46,7 @@ def validar_contrato(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     if faltando:
         raise ValueError(f"Arquivo fora do contrato, colunas ausentes: {sorted(faltando)}")
     df = df.copy()
-    df["ts"] = pd.to_datetime(df["ts"], utc=True, errors="coerce")
+    df["ts"] = pd.to_datetime(df["ts"], utc=True, errors="coerce", format="ISO8601")
     for c in ["lat", "lon", "velocidade_kmh", "direcao", "hdop", "satelites", "ignicao"]:
         df[c] = pd.to_numeric(df[c], errors="coerce")
     motivo = pd.Series("", index=df.index)
@@ -53,8 +54,9 @@ def validar_contrato(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     motivo[(motivo == "") & df[["lat", "lon"]].isna().any(axis=1)] = "coordenada_nula"
     motivo[(motivo == "") & ~df["lat"].between(-90, 90)] = "lat_fora_do_intervalo"
     motivo[(motivo == "") & ~df["lon"].between(-180, 180)] = "lon_fora_do_intervalo"
-    motivo[(motivo == "") & (df["velocidade_kmh"] < 0)] = "velocidade_negativa"
+    motivo[(motivo == "") & ~(df["velocidade_kmh"] >= 0)] = "velocidade_invalida"
     motivo[(motivo == "") & ~(df["hdop"] > 0)] = "hdop_invalido"
+    motivo[(motivo == "") & df[["satelites", "ignicao"]].isna().any(axis=1)] = "sensor_nulo"
     motivo[(motivo == "") & (df["placa"].isna() | df["motorista_id"].isna())] = "sem_identificador"
     quarentena = df[motivo != ""].assign(motivo=motivo[motivo != ""])
     return df[motivo == ""], quarentena
@@ -125,13 +127,22 @@ def ingerir(pasta_raw: Path = RAW, pasta_bronze: Path = BRONZE, incremental: boo
         bronze = bronze[pd.to_datetime(bronze["data"]).isin(datas_locais)]
     pasta_bronze.mkdir(parents=True, exist_ok=True)
     destino = pasta_bronze / "telemetria"
+    if not incremental and destino.exists():      # carga completa: não deixa partição de carga antiga para trás
+        shutil.rmtree(destino)
     bronze.to_parquet(destino, partition_cols=["data"], index=False,
                       existing_data_behavior="delete_matching")
 
     q = pd.concat(quarentenas, ignore_index=True)
-    if len(q):
-        q.drop(columns=["placa", "motorista_id"], errors="ignore").to_parquet(
-            pasta_bronze / "quarentena.parquet", index=False)
+    q_novas = q.drop(columns=["placa", "motorista_id"], errors="ignore")
+    arq_q = pasta_bronze / "quarentena.parquet"
+    if incremental and arq_q.exists():             # mantém a quarentena dos arquivos que não foram relidos
+        antiga = pd.read_parquet(arq_q)
+        antiga = antiga[~antiga["arquivo_origem"].isin([a.name for a in processar])]
+        q_novas = pd.concat([d for d in (antiga, q_novas) if len(d)] or [q_novas], ignore_index=True)
+    if len(q_novas):
+        q_novas.to_parquet(arq_q, index=False)
+    else:
+        arq_q.unlink(missing_ok=True)
 
     # Cofre: de-para fora do lake (em produção: cofre de segredos / tabela com acesso restrito)
     cofre = pasta_bronze.parent / "cofre"

@@ -12,7 +12,7 @@ import duckdb
 import h3
 from fastapi import FastAPI, HTTPException, Query
 
-from .config import GOLD
+from .config import GOLD, LIMIARES
 
 app = FastAPI(title="Telemetria e risco veicular",
               description="Score de risco, zonas de risco H3, viagens e alertas de segurança.",
@@ -66,7 +66,7 @@ def motorista(motorista_id: str):
 
 
 @app.get("/zonas-risco")
-def zonas_risco(nivel: str = Query("alto", pattern="^(alto|medio|baixo)$"), limite: int = Query(50, le=500)):
+def zonas_risco(nivel: str = Query("alto", pattern="^(alto|medio|baixo)$"), limite: int = Query(50, ge=1, le=500)):
     """GeoJSON dos hexágonos H3 (pronto para abrir no QGIS, kepler.gl ou geojson.io)."""
     linhas = _consulta(f"""SELECT h3, km, eventos, taxa_eb_100km, risco_relativo, veiculos, nivel
                            FROM read_parquet('{_gold('zonas_h3')}')
@@ -82,13 +82,13 @@ def zonas_risco(nivel: str = Query("alto", pattern="^(alto|medio|baixo)$"), limi
 @app.get("/risco-local")
 def risco_local(lat: float = Query(..., ge=-90, le=90), lon: float = Query(..., ge=-180, le=180)):
     """Qual o nível de risco do hexágono onde está este ponto? (ex.: para alertar o motorista)"""
-    cel = h3.latlng_to_cell(lat, lon, 9)
-    r = _consulta(f"SELECT * FROM read_parquet('{_gold('zonas_h3')}') WHERE h3 = ?", [cel])
+    cel = h3.latlng_to_cell(lat, lon, LIMIARES.h3_res)
+    r = _consulta(f"SELECT * FROM read_parquet('{_gold('zonas_h3')}') WHERE h3 = ? AND publicavel", [cel])
     return r[0] if r else {"h3": cel, "nivel": "sem_dados_suficientes"}
 
 
 @app.get("/viagens/anomalas")
-def viagens_anomalas(limite: int = Query(20, le=200)):
+def viagens_anomalas(limite: int = Query(20, ge=1, le=200)):
     return _consulta(f"""SELECT viagem_id, motorista_id, inicio, km, vel_max_kmh, hora_inicio,
                                 score_anomalia, principal_motivo
                          FROM read_parquet('{_gold('viagens')}')
